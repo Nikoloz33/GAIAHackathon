@@ -71,6 +71,21 @@ async def test_pending_approval_reserves_budget(st):
     assert a["budget"]["pending_tetri"] == v["amount_tetri"]
 
 
+# ---------- quiet hours ----------
+async def test_night_purchase_queues_and_is_released_when_quiet_hours_are_switched_off(st):
+    from datetime import datetime
+    clock.set_now(datetime.now(clock.TBILISI).replace(hour=23, minute=30))
+    _, _, v = await buy(st, "m_sch_teacher1", "alta", [{"product_id": "al-marker-01", "qty": 3}], "dest_school_office")
+    assert v["decision"] == "QUEUED" or v["state"] == "QUEUED"
+    await st.control.tick()
+    assert st.control.view(st.control._req(v["request_id"]))["state"] == "QUEUED"  # still night
+    st.control.quiet_hours_enabled = False  # QUIET_HOURS_ENABLED=false
+    await st.control.tick()
+    assert st.control.view(st.control._req(v["request_id"]))["state"] == "AUTHORIZED"
+    _, _, v2 = await buy(st, "m_sch_teacher1", "alta", [{"product_id": "al-glue-01", "qty": 1}], "dest_school_office")
+    assert v2["state"] == "AUTHORIZED"
+
+
 # ---------- Scene C: school ----------
 async def test_scene_c_small_supplies_auto_with_veto_then_capture(st):
     _, cart, v = await buy(st, "m_sch_teacher1", "alta", [{"product_id": "al-marker-01", "qty": 3}], "dest_school_office")

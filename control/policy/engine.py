@@ -42,6 +42,7 @@ class EvalContext:
     pool_budget: int | None = None
     pool_used: int = 0
     price_changed: bool = False
+    quiet_hours_enabled: bool = True  # QUIET_HOURS_ENABLED=false skips the policy's quiet hours (night testing)
 
 
 @dataclass
@@ -148,7 +149,7 @@ def evaluate(ctx: EvalContext) -> Decision:
 
     # ---------- quiet hours ----------
     queued = False
-    if p.quiet_hours and _in_quiet_hours(ctx.now_local, p.quiet_hours.from_, p.quiet_hours.to):
+    if p.quiet_hours and ctx.quiet_hours_enabled and _in_quiet_hours(ctx.now_local, p.quiet_hours.from_, p.quiet_hours.to):
         reasons.append(Reason("QUIET_HOURS", "info", f"ღამის საათებია ({p.quiet_hours.from_}–{p.quiet_hours.to}).",
                               f"Quiet hours ({p.quiet_hours.from_}-{p.quiet_hours.to}).", {}))
         if p.quiet_hours.action == "DENY":

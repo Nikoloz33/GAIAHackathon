@@ -167,6 +167,11 @@ def test_quiet_hours_queue_including_overnight_window():
     assert evaluate(ctx(now_local=datetime(2026, 12, 7, 8, 0, tzinfo=TB))).action == "AUTO_WITH_VETO"
 
 
+def test_quiet_hours_can_be_switched_off_for_night_testing():
+    late = datetime(2026, 12, 6, 23, 30, tzinfo=TB)
+    assert evaluate(ctx(now_local=late, quiet_hours_enabled=False)).action == "AUTO_WITH_VETO"
+
+
 def test_hard_deny_beats_quiet_hours():
     late = datetime(2026, 12, 6, 23, 30, tzinfo=TB)
     assert evaluate(ctx(now_local=late, c=cart([("gift_cards", 100, 1)]))).action == "DENY"

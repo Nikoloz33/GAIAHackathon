@@ -46,6 +46,7 @@ def build_service(store: DocStore | None = None, **kw: Any) -> ControlService:
         firewall=kw.pop("firewall", None) or InputFirewall(),
         keys_dir=s.keys_path,
         demo_veto_seconds=s.demo_veto_window_seconds if s.demo_mode else None,
+        quiet_hours_enabled=s.quiet_hours_enabled,
         **kw,
     )
 

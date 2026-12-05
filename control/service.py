@@ -59,10 +59,12 @@ class NullNotifier:
 
 class ControlService:
     def __init__(self, store: DocStore, signer: Signer, merchants: MerchantAPI, *, notifier: NotifierAPI | None = None,
-                 firewall: Firewall | None = None, keys_dir: Path | None = None, demo_veto_seconds: int | None = None):
+                 firewall: Firewall | None = None, keys_dir: Path | None = None, demo_veto_seconds: int | None = None,
+                 quiet_hours_enabled: bool = True):
         self.store = store
         self.signer = signer
         self.merchants = merchants
+        self.quiet_hours_enabled = quiet_hours_enabled  # False: policies' quiet hours are ignored (night testing)
         self.notifier = notifier or NullNotifier()
         self.firewall = firewall or PassThroughFirewall()
         self.keys_dir = keys_dir
@@ -379,6 +381,7 @@ class ControlService:
             findings=[{"severity": f.get("severity"), "rule_id": f.get("rule_id"), "source": f.get("source")} for f in findings],
             now_local=clock.now_local(), policy_active=True, intent_signature_valid=self._intent_valid(pdoc),
             pool_budget=org.get("pool_budget"), pool_used=pool_used, price_changed=bool(cart.get("price_changed")),
+            quiet_hours_enabled=self.quiet_hours_enabled,
         )
         return await self._apply_decision(req, evaluate(ctx), member, org)
 
@@ -645,7 +648,7 @@ class ControlService:
         if not pdoc or not sess:
             return
         p = Policy.model_validate(pdoc["document"])
-        if p.quiet_hours:
+        if p.quiet_hours and self.quiet_hours_enabled:
             from .policy.engine import _in_quiet_hours
             if _in_quiet_hours(clock.now_local(), p.quiet_hours.from_, p.quiet_hours.to):
                 return
@@ -653,7 +656,7 @@ class ControlService:
         ctx = EvalContext(policy=p, cart=req["cart"], cart_signature_valid=True, merchant_in_registry=True,
                           org_merchants=set(org.get("merchants", [])), org_destinations={d["destination_id"] for d in self.destinations(org["org_id"])},
                           budget_used=usage["used"], orders_today=0, findings=[], now_local=clock.now_local(),
-                          intent_signature_valid=self._intent_valid(pdoc))
+                          intent_signature_valid=self._intent_valid(pdoc), quiet_hours_enabled=self.quiet_hours_enabled)
         d = evaluate(ctx)
         if d.action == "QUEUE":
             return

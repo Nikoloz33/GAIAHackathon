@@ -49,6 +49,7 @@ class Settings(BaseSettings):
 
     demo_mode: bool = True
     demo_veto_window_seconds: int | None = 90
+    quiet_hours_enabled: bool = True  # false = ignore policies' quiet hours (e.g. testing at night)
     mock_callback_delay_seconds: float = 1.0
     voice_enabled: bool = False
     timezone: str = "Asia/Tbilisi"
