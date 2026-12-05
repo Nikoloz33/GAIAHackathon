@@ -115,7 +115,8 @@ async def build_stack(tmp: Path, firewall: Firewall | None = None, demo_veto_sec
                        callback_sender=callback_sender, public_base="http://bank")
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=bank), base_url="http://bank")
     notifier = RecordingNotifier()
-    svc = ControlService(DocStore(tmp / "control.db"), Signer.generate("control"), merch, notifier=notifier, firewall=firewall,
+    from control.firewall.input_scan import InputFirewall
+    svc = ControlService(DocStore(tmp / "control.db"), Signer.generate("control"), merch, notifier=notifier, firewall=firewall or InputFirewall(),
                          keys_dir=tmp / "keys", demo_veto_seconds=demo_veto_seconds)
     mstore = DocStore(tmp / "merchants.db")
     for shop in SHOPS:

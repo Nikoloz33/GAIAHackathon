@@ -1,4 +1,4 @@
-"""Firewall interface. Full implementation in input_scan.py (M6)."""
+"""Firewall interface. Implementation: input_scan.InputFirewall (normalize -> translit skeleton -> pattern families)."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field

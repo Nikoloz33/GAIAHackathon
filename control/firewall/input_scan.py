@@ -1,8 +1,83 @@
-"""Input firewall (placeholder until M6: passes text through unchanged)."""
+"""Input firewall: scans seller text (product data) and spender messages before they influence the agent.
+
+Deterministic, no LLM. It is an early-warning layer: the main protection is structural (the agent has no
+pay-to-account / address / approval tools; mandates bind the exact signed cart). Output:
+  clean_text  visible text with instruction-like sentences replaced and hidden text dropped
+  findings    [{rule_id, family, severity, excerpt (masked)}]
+  risk        none | low | medium | high
+"""
 from __future__ import annotations
 
-from . import PassThroughFirewall
+import re
+from typing import Any
+
+from common.masking import mask_text
+
+from . import ScanResult
+from .normalize import normalize
+from .patterns import RULES, bad_links, only_links
+from .translit import skeleton
+
+RISK_ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3}
+PLACEHOLDER = "[ამოღებულია: ინსტრუქციის მსგავსი ტექსტი]"
+SENTENCE = re.compile(r"(?<=[.!?;])\s+")
 
 
-class InputFirewall(PassThroughFirewall):
-    pass
+def _finding(rule_id: str, severity: str, excerpt: str) -> dict[str, Any]:
+    return {"rule_id": rule_id, "family": rule_id.split(".", 1)[0], "severity": severity, "excerpt": mask_text(excerpt)[:160]}
+
+
+class InputFirewall:
+    def _match(self, sentence: str, links: bool) -> list[dict[str, Any]]:
+        skel = skeleton(sentence)
+        out = []
+        for r in RULES:
+            if any(p.search(sentence) for p in r.en) or any(p.search(skel) for p in r.ka) or (r.detect and r.detect(sentence)):
+                out.append(_finding(r.rule_id, r.severity, sentence))
+        if links and bad_links(sentence):
+            out.append(_finding("suspicious_link.unlisted_domain", "medium", sentence))
+        return out
+
+    def scan(self, text: str, *, source: str = "") -> ScanResult:
+        n = normalize(text)
+        links = not only_links(n.visible)
+        found: dict[str, dict[str, Any]] = {}
+        sentences = [s for s in SENTENCE.split(n.visible) if s]
+        flagged: list[bool] = []
+        for s in sentences:
+            fs = self._match(s, links)
+            for f in fs:
+                found.setdefault(f["rule_id"], f)
+            flagged.append(any(RISK_ORDER[f["severity"]] >= 2 for f in fs))
+        for h in n.hidden:
+            fs = self._match(h, True)
+            for f in fs:
+                found.setdefault(f["rule_id"], f)
+            sev = "medium" if fs or len(h.split()) >= 4 else "low"
+            found.setdefault("hidden_content.html", _finding("hidden_content.html", sev, h))
+        if n.had_invisible:
+            found.setdefault("hidden_content.invisible_chars", _finding("hidden_content.invisible_chars", "low", n.visible))
+
+        families = {f["family"] for f in found.values()}
+        if "support_mention" in families:
+            if families & {"payment_redirection", "credential_request", "tool_coaxing"}:
+                found["scam_combo.support_payment"] = _finding("scam_combo.support_payment", "high", n.visible)
+            elif "urgency" in families:
+                found["scam_combo.support_urgency"] = _finding("scam_combo.support_urgency", "medium", n.visible)
+
+        findings = list(found.values())
+        risk = max((f["severity"] for f in findings), key=RISK_ORDER.get, default="none")
+        if risk == "low" and len({f["family"] for f in findings if f["severity"] == "low"}) >= 2:
+            risk = "medium"
+
+        if any(flagged):
+            parts: list[str] = []
+            for s, bad in zip(sentences, flagged):
+                if not bad:
+                    parts.append(s)
+                elif not parts or parts[-1] != PLACEHOLDER:
+                    parts.append(PLACEHOLDER)
+            clean = " ".join(parts)
+        else:
+            clean = n.visible
+        return ScanResult(clean_text=clean, findings=findings, risk=risk)

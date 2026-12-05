@@ -18,6 +18,7 @@ from common import clock
 from common.crypto import Signer, hash_obj, verify_signature
 from common.db import DocStore
 from common.ids import new_id
+from common.masking import mask, mask_text
 from common.money import fmt_gel
 from common.sse import Broadcaster
 
@@ -157,6 +158,15 @@ class ControlService:
 
     def session_findings(self, session_id: str) -> list[dict]:
         return self.store.list("findings", lambda f: f.get("session_id") == session_id)
+
+    def _decision_findings(self, session_id: str, cart_findings: list[dict]) -> list[dict]:
+        """Findings that feed the policy engine. Manipulation found in the cart's OWN products keeps its severity
+        (high -> DENY). Everything else seen in the session (listings the agent only read, a scam the spender
+        relayed, the agent's own report) can only escalate to a human: severity is capped at medium."""
+        cart = [{**f, "source": f"product:{f.get('product_id')}"} for f in cart_findings]
+        other = [{**f, "severity": "medium" if f.get("severity") in ("high", "medium") else f.get("severity")}
+                 for f in self.session_findings(session_id) if not str(f.get("source", "")).startswith("cart:")]
+        return cart + other
 
     def _alert_scam(self, session: dict, summary: str, findings: list[dict]) -> None:
         org_id = session["org_id"]
@@ -331,12 +341,12 @@ class ControlService:
             try:
                 prod = await self.merchants.get_product(merchant_id, it["product_id"])
                 res = self.firewall.scan(prod.get("description_ka", "") + " " + prod.get("title_ka", ""), source=f"product:{it['product_id']}")
-                product_findings += [{**f, "source": f"product:{it['product_id']}"} for f in res.findings]
+                product_findings += [{**f, "product_id": it["product_id"]} for f in res.findings]
             except Exception as e:
                 log.warning("product rescan failed: %s", e)
         if product_findings:
             self._store_findings(session["session_id"], f"cart:{cart_id}", product_findings)
-        findings = self.session_findings(session["session_id"])
+        findings = self._decision_findings(session["session_id"], product_findings)
 
         pdoc = self.policy_for(member)
         now = clock.now()
@@ -654,8 +664,9 @@ class ControlService:
     def _notify(self, member_id: str, title: str, body: str, *, severity: str = "info", data: dict | None = None) -> None:
         import asyncio
         nid = new_id("ntf")
+        title, body, data = mask_text(title), mask_text(body), mask(data or {})  # alerts quote spender/seller text
         self.store.put("notifications", nid, {"id": nid, "member_id": member_id, "title": title, "body": body,
-                                              "severity": severity, "data": data or {}, "at": clock.iso()})
+                                              "severity": severity, "data": data, "at": clock.iso()})
         try:
             asyncio.get_running_loop().create_task(self.notifier.notify(member_id, title, body, severity=severity, data=data or {}))
         except RuntimeError:

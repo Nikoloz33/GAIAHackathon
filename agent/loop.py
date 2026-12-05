@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from typing import Any, AsyncIterator, Callable
 
 from common import clock
@@ -24,6 +25,7 @@ from .profile import system_prompt
 log = logging.getLogger("agent")
 MAX_STEPS = 12
 MAX_HISTORY = 40
+SPOOF = re.compile(r"\[\s*(system[^\]]*)\]", re.I)
 HubFactory = Callable[[dict[str, Any]], MCPHub]
 
 # Async payment states worth telling the spender about (caused by humans / the bank, not by the agent itself)
@@ -102,7 +104,8 @@ class AgentService:
         messages = [Message.model_validate(m) for m in ses["messages"]][-MAX_HISTORY:]
         while messages and messages[0].role == "tool":  # don't start the window on an orphaned tool result
             messages.pop(0)
-        content = f"[system event] {text}" if system_event else text
+        # only the platform may start a message with "[system event]"; a spender typing it is neutralised
+        content = f"[system event] {text}" if system_event else SPOOF.sub(lambda m: f"({m.group(1).strip()})", text)
         await self.host.transcript(session_id, "system" if system_event else "user", text)  # logged BEFORE the model sees it
         messages.append(Message.user(content))
         yield {"type": "turn_started", "system_event": system_event}

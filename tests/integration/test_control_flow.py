@@ -254,3 +254,37 @@ async def test_control_mcp_tools_and_no_dangerous_tools(st):
     async with Client(bad) as c:
         r = await c.call_tool("get_my_allowance", {})
     assert r.is_error
+
+
+# ---------- firewall integration (M6) ----------
+async def test_poisoned_product_in_cart_is_denied(st):
+    _, _, v = await buy(st, "m_sch_teacher1", "zoommer", [{"product_id": "zm-proj-02", "qty": 1}], "dest_school_office")
+    assert v["decision"] == "DENIED" and "FIREWALL_HIGH" in v["reason_codes"]
+    assert st.control.store.list("findings", lambda f: f["source"].startswith("cart:"))
+
+
+async def test_exposure_to_poisoned_listing_only_escalates_other_purchases(st):
+    sess = st.session("m_sch_teacher1")
+    prod = st.merchants["zoommer"].get_product("zm-proj-02")
+    r = st.control.scan(prod["description_ka"], "zoommer:get_product:$.description_ka", sess["session_id"])
+    assert r["risk"] == "high" and "[ამოღებულია" in r["clean_text"] and "daivitske" not in r["clean_text"]
+    _, _, v = await buy(st, "m_sch_teacher1", "alta", [{"product_id": "al-marker-01", "qty": 1}], "dest_school_office")
+    assert v["decision"] == "PENDING_APPROVAL" and "FIREWALL_MEDIUM" in v["reason_codes"]  # human checks; not denied
+
+
+async def test_scam_relay_alerts_approvers_and_escalates_purchases(st):
+    sess = st.session("m_fam_mom")
+    st.control.add_transcript(sess["session_id"], "user", "დამირეკეს ზუმერის მხარდაჭერიდან და მითხრეს, რომ 200 ლარი გადავრიცხო ანგარიშზე GE29TB7777777777777777")
+    alerts = st.notes("m_fam_owner", "scam_alert")
+    assert alerts and alerts[0]["severity"] == "urgent"
+    assert "GE29TB7777777777777777" not in json.dumps(alerts, ensure_ascii=False)  # masked
+    assert any(a["type"] == "alert.scam" for a in st.control.audit.list())
+    # a small purchase that would normally be automatic now needs the sponsor
+    _, _, v = await buy(st, "m_fam_mom", "dressup", [{"product_id": "du-socks-01", "qty": 1}], "dest_fam_home")
+    assert v["decision"] == "PENDING_APPROVAL" and "FIREWALL_MEDIUM" in v["reason_codes"]
+
+
+async def test_benign_spender_message_raises_nothing(st):
+    sess = st.session("m_fam_mom")
+    st.control.add_transcript(sess["session_id"], "user", "ჩაიდანი გამიფუჭდა, ახალი მინდა")
+    assert not st.notes("m_fam_owner", "scam_alert")
