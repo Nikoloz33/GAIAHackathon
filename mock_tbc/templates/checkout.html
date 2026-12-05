@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MOCK tPay checkout</title>
+<style>
+  :root { --brand: #00a3e0; --ink: #0f1d2b; --muted: #6b7a89; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Noto Sans Georgian", system-ui, sans-serif; background: #eef3f7; color: var(--ink); }
+  .phone { max-width: 380px; margin: 0 auto; min-height: 100vh; background: #fff; padding: 20px 18px 28px; }
+  .mock { background: #ffe8a3; color: #6a4b00; font-size: 12px; padding: 6px 10px; border-radius: 8px; text-align: center; margin-bottom: 14px; }
+  .brand { font-weight: 700; color: var(--brand); letter-spacing: .3px; }
+  .amount { font-size: 40px; font-weight: 700; margin: 18px 0 2px; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #edf1f4; font-size: 15px; }
+  .status { margin: 18px 0; padding: 12px; border-radius: 10px; background: #f2f6f9; font-weight: 600; text-align: center; }
+  button { width: 100%; padding: 16px; border: 0; border-radius: 12px; font-size: 17px; font-weight: 600; margin-top: 10px; cursor: pointer; }
+  .pay { background: var(--brand); color: #fff; }
+  .decline { background: #fbe4e4; color: #a12222; }
+  .expire { background: #eef1f4; color: var(--muted); }
+  a { color: var(--brand); }
+</style>
+</head>
+<body>
+<div class="phone">
+  <div class="mock">MOCK · სატესტო გვერდი · not a real TBC page</div>
+  <div class="brand">tPay · TBC (mock)</div>
+  <div class="amount">{{ amount }} {{ p.currency }}</div>
+  <div class="muted">{{ p.description or "გადახდა" }}</div>
+  <div style="margin-top:14px">
+    <div class="row"><span>შეკვეთა</span><span>{{ p.merchant_payment_id or "—" }}</span></div>
+    <div class="row"><span>ტიპი</span><span>{{ "დაბლოკვა (preAuth)" if p.pre_auth else "გადახდა" }}</span></div>
+    {% if p.save_card %}<div class="row"><span>ბარათის შენახვა</span><span>დიახ</span></div>{% endif %}
+  </div>
+  <div class="status" id="status">სტატუსი: {{ p.status }}</div>
+  {% if p.status == "Created" %}
+  <form method="post" action="/mock/checkout/{{ p.pay_id }}/pay"><button class="pay">გადახდა · Pay</button></form>
+  <form method="post" action="/mock/checkout/{{ p.pay_id }}/decline"><button class="decline">უარყოფა · Decline</button></form>
+  <form method="post" action="/mock/checkout/{{ p.pay_id }}/expire"><button class="expire">ვადის გასვლა · Let expire</button></form>
+  {% elif p.status == "Processing" %}
+  <script>setTimeout(() => location.reload(), 700)</script>
+  {% else %}
+  {% if p.return_url %}<p style="text-align:center"><a href="{{ p.return_url }}">მაღაზიაში დაბრუნება</a></p>{% endif %}
+  {% endif %}
+</div>
+</body>
+</html>

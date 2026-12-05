@@ -17,6 +17,7 @@ dependencies = [
     "jinja2>=3.1",
     "sse-starlette>=2.1",
     "python-multipart>=0.0.9",
+    "tzdata>=2026.6",
 ]
 
 [dependency-groups]
