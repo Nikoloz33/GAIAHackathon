@@ -6,7 +6,7 @@ orgs:
     name: "ბერიძეების ოჯახი"
     name_en: "Beridze family"
     kind: family
-    merchants: [zoommer, alta, dressup]
+    merchants: [zoommer, alta, dressup, gpc]
     members:
       - member_id: m_fam_owner
         display_name: "გიორგი"

@@ -37,7 +37,7 @@ class MerchantError(ToolError):
 
 class ControlAPI(Protocol):
     async def get_mandate(self, mandate_id: str) -> dict | None: ...
-    async def consume_mandate(self, mandate_id: str, merchant_id: str, cart_hash: str) -> bool: ...
+    async def consume_mandate(self, mandate_id: str, merchant_id: str, cart_hash: str) -> tuple[bool, str] | bool: ...
     async def public_key(self) -> str: ...
     async def send_event(self, event: dict) -> None: ...
 
@@ -93,8 +93,11 @@ class MerchantService:
                 raise MerchantError(f"quantity must be between 1 and {MAX_QTY}")
             if p.get("stock", 0) < qty:
                 raise MerchantError(f"only {p.get('stock', 0)} of {pid} in stock")
-            priced.append({"product_id": pid, "title_ka": p["title_ka"], "category": p["category"], "qty": qty,
-                           "unit_price_tetri": p["price_tetri"], "line_total_tetri": p["price_tetri"] * qty})
+            line = {"product_id": pid, "title_ka": p["title_ka"], "category": p["category"], "qty": qty,
+                    "unit_price_tetri": p["price_tetri"], "line_total_tetri": p["price_tetri"] * qty}
+            if "med_group" in p:  # pharmacy classification travels inside the signed cart (control checks it)
+                line["med_group"] = p["med_group"]
+            priced.append(line)
         return priced
 
     def _sign_cart(self, cart_id: str, items: list[dict], destination_ref: str, created_at: str | None = None) -> dict[str, Any]:
@@ -176,8 +179,10 @@ class MerchantService:
         bad = [k for k, ok in checks.items() if not ok]
         if bad:
             raise MerchantError(f"payment mandate does not match this cart ({', '.join(bad)})")
-        if not await self.control.consume_mandate(payment_mandate_id, self.shop, doc["hash"]):
-            raise MerchantError("payment mandate already used")
+        res = await self.control.consume_mandate(payment_mandate_id, self.shop, doc["hash"])
+        ok, why = res if isinstance(res, tuple) else (bool(res), "payment mandate already used")
+        if not ok:  # control's final claim: single use, not paused, rules unchanged since approval
+            raise MerchantError(f"payment refused by control: {why}")
 
         self.store.update("carts", cart_id, lambda d: {**d, "status": "used"})
         order_id = new_id("ord")

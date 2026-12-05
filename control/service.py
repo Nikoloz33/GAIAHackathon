@@ -33,6 +33,16 @@ from .policy.schema import Policy
 
 log = logging.getLogger("control")
 HOLD_GUARD = timedelta(days=28)
+PREAPPROVAL_TTL = timedelta(hours=24)
+# Requests that count as a live use of a standing item (so two quick orders can't both go through automatically)
+STANDING_LIVE = ("AUTHORIZED", "EXECUTING", "AWAITING_PAYER", "HELD", "CAPTURED", "PARTIALLY_REFUNDED")
+# Sponsor-editable policy fields (POST /v1/orgs/{org}/settings). applies_to / policy_id stay fixed.
+EDITABLE_SETTINGS = {"name", "budget", "per_item_max", "on_limit_exceeded", "max_quantity_per_item", "categories", "merchants",
+                     "destinations", "approval_rules", "velocity", "quiet_hours", "spender_profile", "standing_items",
+                     "requires_invoice", "expires_at"}
+
+
+VISIBLE_INFO = ("QUIET_HOURS", "APPROVAL_REQUIRED", "STANDING_ITEM", "STANDING_LIMIT", "STANDING_INTERVAL", "STANDING_EXPIRED")
 
 
 class ControlError(Exception):
@@ -234,6 +244,43 @@ class ControlService:
         self.audit.append(f"member:{member_id}", "policy.revoked", {"policy": doc_id}, org_id=doc["org_id"])
         return doc
 
+    def update_settings(self, org_id: str, member_id: str, policy_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        """Sponsor edits rules: a NEW policy version, validated like any policy (quorum, no gaps) and signed by the
+        owner as a fresh Intent Mandate. Pending approvals and unused mandates under the old version stop working
+        (revision-bound authority, ported from Ojakhi)."""
+        m = self.member(member_id)
+        if m["org_id"] != org_id or "owner" not in m["roles"]:
+            raise ControlError("only the organisation owner (sponsor) can change the rules", 403)
+        unknown = set(changes) - EDITABLE_SETTINGS
+        if unknown:
+            raise ControlError(f"these settings can't be edited here: {', '.join(sorted(unknown))}")
+        cur = next(iter(sorted(self.store.list("policies", lambda p: p["org_id"] == org_id and p["policy_id"] == policy_id
+                                                and p["status"] == "active"), key=lambda p: p["version"])[-1:]), None)
+        if not cur:
+            raise ControlError("no active policy with that id", 404)
+        doc = {k: v for k, v in cur["document"].items() if k not in ("version", "org_id")}
+        for k, v in changes.items():
+            doc[k] = {**doc[k], **v} if isinstance(v, dict) and isinstance(doc.get(k), dict) else v
+        saved = self.save_policy(org_id, doc, created_by=member_id)
+        desc = (cur.get("intent_mandate") or {}).get("natural_language_description", "")
+        active = self.activate_policy(saved["id"], member_id, desc)
+        self.audit.append(f"member:{member_id}", "settings.changed", {"policy": active["id"], "fields": sorted(changes)}, org_id=org_id)
+        return active
+
+    def set_paused(self, org_id: str, member_id: str, paused: bool) -> dict[str, Any]:
+        """Pause all: no new purchases are authorised and no issued mandate can be consumed until resumed."""
+        m = self.member(member_id)
+        if m["org_id"] != org_id or "owner" not in m["roles"]:
+            raise ControlError("only the organisation owner (sponsor) can pause purchases", 403)
+        org = {**self.org(org_id), "paused": bool(paused)}
+        self.store.put("orgs", org_id, org)
+        self.audit.append(f"member:{member_id}", "org.paused" if paused else "org.resumed", {}, org_id=org_id)
+        for mem in self.members(org_id):
+            if mem["member_id"] != member_id and set(mem["roles"]) & {"owner", "approver"}:
+                self._notify(mem["member_id"], "შესყიდვები შეჩერდა" if paused else "შესყიდვები განახლდა",
+                             f"{self.name(member_id)}: " + ("ყველა შესყიდვა დროებით შეჩერებულია." if paused else "შესყიდვები ისევ შესაძლებელია."))
+        return org
+
     def policy_for(self, member: dict[str, Any]) -> dict[str, Any] | None:
         active = self.store.list("policies", lambda p: p["org_id"] == member["org_id"] and p["status"] == "active")
         named = [p for p in active if member["member_id"] in p["document"]["applies_to"].get("member_ids", [])]
@@ -254,6 +301,7 @@ class ControlService:
             return {"member": member["display_name"], "has_policy": False, "rules_ka": "აქტიური წესები არ არის — ყიდვა შეუძლებელია.", "destinations": dests}
         p = Policy.model_validate(pdoc["document"])
         usage = self._budget_usage(p, member, org)
+        paused = bool(org.get("paused"))
         allowed_dests = [d for d in dests if not p.destinations or d["destination_ref"] in p.destinations]
         merchants = [m for m in org.get("merchants", []) if not p.merchants.allow or m in p.merchants.allow]
         rules = []
@@ -275,8 +323,12 @@ class ControlService:
             "per_item_max_tetri": p.per_item_max, "on_limit_exceeded": p.on_limit_exceeded,
             "categories_allowed": p.categories.allow, "categories_denied": p.categories.deny,
             "merchants": merchants, "destinations": allowed_dests,
-            "approval_rules_ka": rules, "spender_profile": p.spender_profile.model_dump(),
-            "rules_ka": (f"ბიუჯეტი: {fmt_gel(p.budget.amount)} / {p.budget.period}, დარჩენილი {fmt_gel(max(remaining, 0))}. "
+            "approval_rules_ka": rules, "spender_profile": p.spender_profile.model_dump(), "paused": paused,
+            "standing_items": [{"merchant_id": s.merchant_id, "product_id": s.product_id, "label": s.label, "max_qty": s.max_qty}
+                               for s in p.standing_items],
+            "rules_ka": (("შესყიდვები დროებით შეჩერებულია (სპონსორმა შეაჩერა). " if paused else "")
+                         + (f"მუდმივი სია (ავტომატურად): {', '.join(s.label or s.product_id for s in p.standing_items)}. " if p.standing_items else "")
+                         + f"ბიუჯეტი: {fmt_gel(p.budget.amount)} / {p.budget.period}, დარჩენილი {fmt_gel(max(remaining, 0))}. "
                          + (f"ერთი ნივთი მაქს. {fmt_gel(p.per_item_max)}. " if p.per_item_max else "")
                          + "მაღაზიები: " + ", ".join(merchants) + ". "
                          + "დაშვებული კატეგორიები: " + (", ".join(p.categories.allow) or "ყველა") + ". "
@@ -320,7 +372,8 @@ class ControlService:
                           "org_id": req["org_id"], "state": dst, "view": self.view(req)})
         return req
 
-    async def propose(self, session: dict[str, Any], merchant_id: str, cart_id: str, justification: str) -> dict[str, Any]:
+    async def propose(self, session: dict[str, Any], merchant_id: str, cart_id: str, justification: str,
+                      alternatives: list[str] | None = None) -> dict[str, Any]:
         member = self.member(session["member_id"])
         org = self.org(member["org_id"])
         try:
@@ -351,6 +404,7 @@ class ControlService:
         findings = self._decision_findings(session["session_id"], product_findings)
 
         pdoc = self.policy_for(member)
+        alts = await self._alternatives(merchant_id, alternatives or [], cart, pdoc)
         now = clock.now()
         req: dict[str, Any] = {
             "request_id": new_id("pr"), "org_id": org["org_id"], "member_id": member["member_id"], "session_id": session["session_id"],
@@ -359,8 +413,9 @@ class ControlService:
             "spender_words": [t["text"] for t in self.transcript(session["session_id"], 10) if t["role"] == "user"][-3:],
             "policy_id": pdoc["policy_id"] if pdoc else None, "policy_version": pdoc["version"] if pdoc else None,
             "period": period_key(Policy.model_validate(pdoc["document"]).budget.period if pdoc else "month"),
-            "votes": [], "eligible": [], "quorum": 0, "created_at": clock.iso(now), "history": [],
+            "votes": [], "eligible": [], "quorum": 0, "created_at": clock.iso(now), "history": [], "alternatives": alts,
         }
+        req["authority_hash"] = self._authority_hash(req)
         self._save(req)
         self.audit.append("agent", "payment.proposed", {"merchant": merchant_id, "cart_id": cart_id, "amount_tetri": req["total"],
                                                         "justification": req["justification"][:300]}, org_id=org["org_id"], request_id=req["request_id"])
@@ -377,6 +432,58 @@ class ControlService:
         self._save(req)
         ctx = self._eval_context(req, member, org, pdoc)
         return await self._apply_decision(req, evaluate(ctx), member, org)
+
+    async def _alternatives(self, merchant_id: str, product_ids: list[str], cart: dict, pdoc: dict | None) -> list[dict[str, Any]]:
+        """Other options the agent compared (same shop), shown to approvers so they can approve & suggest one.
+        Only items the rules could allow are kept; prescription medicines never."""
+        if not pdoc:
+            return []
+        p = Policy.model_validate(pdoc["document"])
+        in_cart = {i["product_id"] for i in cart.get("items", [])}
+        out: list[dict[str, Any]] = []
+        for pid in dict.fromkeys(product_ids):
+            if len(out) >= 3 or pid in in_cart:
+                continue
+            try:
+                prod = await self.merchants.get_product(merchant_id, pid)
+            except Exception:
+                continue
+            cat = prod.get("category")
+            if not prod or cat in p.categories.deny or (p.categories.allow and cat not in p.categories.allow) \
+                    or prod.get("med_group") in ("I", "II"):
+                continue
+            out.append({k: prod.get(k) for k in ("title_ka", "category", "price_tetri", "image_url", "brand")} | {"product_id": pid})
+        return out
+
+    def _authority_hash(self, req: dict[str, Any]) -> str:
+        """What an approval is FOR: this exact cart, at this shop, for this spender, under this policy version."""
+        cart = req["cart"]
+        return hash_obj({"org": req["org_id"], "spender": req["member_id"], "merchant": req["merchant_id"], "cart_id": req["cart_id"],
+                         "cart_hash": req["cart_hash"], "total": req["total"], "destination": cart.get("destination_ref"),
+                         "items": [[i.get("product_id"), i.get("qty")] for i in cart.get("items", [])],
+                         "policy": f"{req.get('policy_id')}@v{req.get('policy_version')}", "cart_expires_at": cart.get("expires_at")})
+
+    def _authority_problem(self, req: dict[str, Any]) -> str | None:
+        """None if the request still stands under the sponsor's CURRENT rules (Ojakhi's final claim)."""
+        if req.get("authority_hash") and self._authority_hash(req) != req["authority_hash"]:
+            return "request no longer matches what was approved"
+        pdoc = self.policy_for(self.member(req["member_id"]))
+        if req.get("policy_id") and (not pdoc or pdoc["policy_id"] != req["policy_id"] or pdoc["version"] != req.get("policy_version")):
+            return "the sponsor's rules changed since this request was made; the agent must propose again"
+        return None
+
+    def _standing_last_use(self, member_id: str, p: Policy, exclude_request_id: str) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        if not p.standing_items:
+            return out
+        for r in self.store.list("requests", lambda r: r["member_id"] == member_id and r["request_id"] != exclude_request_id
+                                 and r["state"] in STANDING_LIVE):
+            for e in p.standing_items:
+                if r["merchant_id"] == e.merchant_id and any(i.get("product_id") == e.product_id for i in r["cart"].get("items", [])):
+                    t = clock.parse(r["created_at"]).astimezone(clock.TBILISI)
+                    if e.item_id not in out or t > out[e.item_id]:
+                        out[e.item_id] = t
+        return out
 
     def _orders_today(self, member_id: str, exclude_request_id: str) -> int:
         today = clock.now_local().date().isoformat()
@@ -398,6 +505,7 @@ class ControlService:
             findings=list(inputs.get("findings", [])), now_local=clock.now_local(), policy_active=True,
             intent_signature_valid=self._intent_valid(pdoc), pool_budget=org.get("pool_budget"), pool_used=pool_used,
             price_changed=bool(inputs.get("price_changed", False)), quiet_hours_enabled=self.quiet_hours_enabled,
+            paused=bool(org.get("paused")), standing_last_use=self._standing_last_use(member["member_id"], p, req["request_id"]),
         )
 
     async def _apply_decision(self, req: dict, d: Decision, member: dict, org: dict) -> dict[str, Any]:
@@ -428,8 +536,16 @@ class ControlService:
             deadline = clock.now() + timedelta(minutes=rule.timeout_minutes)
             self._transition(req, "PENDING_APPROVAL", "control", eligible=elig, quorum=rule.quorum, capture_mode="immediate",
                              approval_deadline=clock.iso(deadline), escalate_to=rule.escalate_to, escalated_once=False)
+            pre = self._claim_preapproval(req, elig)
+            if pre:  # the spender accepted an approver's suggestion: that approver's vote is already given
+                view = self.vote(req["request_id"], pre["approver_id"], "approve", "შემოთავაზებული ვარიანტი (წინასწარ დადასტურებული)")
+                if view["state"] != "PENDING_APPROVAL":
+                    return view
+                req = self._req(req["request_id"])
+            voted = {v["member_id"] for v in req.get("votes", [])}
             for a in elig:
-                self._notify_approval_request(req, a)
+                if a not in voted:
+                    self._notify_approval_request(req, a)
             return self.view(req)
         # AUTO / AUTO_WITH_VETO
         deferred = d.action == "AUTO_WITH_VETO"
@@ -445,6 +561,25 @@ class ControlService:
                                                        "amount_tetri": req["total"], "capture_mode": req.get("capture_mode"),
                                                        "expires_at": m["expires_at"]}, org_id=req["org_id"], request_id=req["request_id"])
         return m
+
+    def _claim_preapproval(self, req: dict[str, Any], eligible: list[str]) -> dict[str, Any] | None:
+        """Single-use pre-approval from approve & suggest, bound to spender, shop, exact item + qty and a price ceiling."""
+        items = req["cart"].get("items", [])
+        if len(items) != 1:
+            return None
+        it = items[0]
+        now = clock.now()
+        with self.store.lock:
+            for pre in self.store.list("preapprovals", lambda x: not x.get("used_by") and x["member_id"] == req["member_id"]
+                                       and x["merchant_id"] == req["merchant_id"] and x["product_id"] == it.get("product_id")):
+                if pre["approver_id"] in eligible and int(it.get("qty", 1)) == pre["qty"] \
+                        and int(it.get("unit_price_tetri", 0)) <= pre["max_unit_price"] and clock.parse(pre["expires_at"]) > now:
+                    pre = {**pre, "used_by": req["request_id"]}
+                    self.store.put("preapprovals", pre["id"], pre)
+                    self.audit.append("control", "approval.preapproved_used", {"preapproval": pre["id"], "approver": pre["approver_id"]},
+                                      org_id=req["org_id"], request_id=req["request_id"])
+                    return pre
+        return None
 
     def status(self, session: dict[str, Any], request_id: str) -> dict[str, Any]:
         req = self._req(request_id)
@@ -463,8 +598,9 @@ class ControlService:
         out: dict[str, Any] = {
             "request_id": req["request_id"], "state": state, "decision": decision, "merchant_id": req["merchant_id"],
             "cart_id": req["cart_id"], "amount_tetri": req["total"], "amount": fmt_gel(req["total"]),
-            "reasons_ka": [r["text_ka"] for r in req.get("reasons", []) if r["kind"] != "info" or r["code"] in ("QUIET_HOURS", "APPROVAL_REQUIRED")],
+            "reasons_ka": [r["text_ka"] for r in req.get("reasons", []) if r["kind"] != "info" or r["code"] in VISIBLE_INFO],
             "reason_codes": [r["code"] for r in req.get("reasons", [])],
+            "authority_hash": req.get("authority_hash"),
         }
         if state == "AUTHORIZED":
             m = self.mandates.live_for(req["request_id"])
@@ -483,9 +619,18 @@ class ControlService:
         elif state == "DENIED":
             out["next_step"] = "Explain the reasons simply and kindly. Do not retry the same cart. Offer an allowed alternative if one fits."
         elif state == "REJECTED":
-            out["rejected_by"] = [self.name(v["member_id"]) for v in req.get("votes", []) if v["vote"] == "reject"]
+            out["rejected_by"] = [self.name(v["member_id"]) for v in req.get("votes", []) if v["vote"] in ("reject", "suggest")]
             out["comments"] = [v.get("comment") for v in req.get("votes", []) if v.get("comment")]
-            out["next_step"] = "Tell the spender politely it was not approved and offer a cheaper or different allowed option."
+            sug = req.get("suggestion")
+            if sug:
+                out["suggestion"] = sug
+                out["next_step"] = (f"{sug['by_name']} did not approve this item but suggested another one instead: {sug['title_ka']} "
+                                    f"(product_id={sug['product_id']}, qty={sug['qty']}, {fmt_gel(sug['price_tetri'])}). Tell the spender "
+                                    f"simply and ask whether they agree. If yes: {req['merchant_id']}__create_checkout with exactly that "
+                                    f"product_id and qty, then propose_payment; it is already approved by {sug['by_name']}. If they want "
+                                    "to keep the original item, it needs a fresh approval.")
+            else:
+                out["next_step"] = "Tell the spender politely it was not approved and offer a cheaper or different allowed option."
         elif state == "QUEUED":
             out["next_step"] = "Quiet hours: the request will be processed in the morning. Tell the spender."
         elif state in ("HELD", "EXECUTING"):
@@ -509,6 +654,9 @@ class ControlService:
             req = self._req(request_id)
             if req["state"] != "PENDING_APPROVAL":
                 raise ControlError(f"request is {req['state']}, not pending approval", 409)
+            problem = self._authority_problem(req)
+            if problem:
+                raise ControlError(problem, 409)
             try:
                 votes, outcome = ap.cast(req.get("votes", []), req["eligible"], req["quorum"], member_id, vote,
                                          requester=req["member_id"], comment=comment, at=clock.iso())
@@ -528,6 +676,37 @@ class ControlService:
             else:
                 self.bus.publish({"type": "request.updated", "request_id": request_id, "session_id": req.get("session_id"),
                                   "org_id": req["org_id"], "state": req["state"], "view": self.view(req)})
+        return self.view(req)
+
+    def suggest(self, request_id: str, member_id: str, product_id: str, qty: int | None = None, comment: str | None = None) -> dict[str, Any]:
+        """Approve & suggest (ported from Ojakhi): the approver declines this item but pre-approves one of the
+        alternatives the agent compared. The spender decides; accepting binds the approval to that exact item."""
+        with self.store.lock:
+            req = self._req(request_id)
+            if req["state"] != "PENDING_APPROVAL":
+                raise ControlError(f"request is {req['state']}, not pending approval", 409)
+            if member_id == req["member_id"] or member_id not in req.get("eligible", []):
+                raise ControlError("only an eligible approver can suggest an alternative", 403)
+            problem = self._authority_problem(req)
+            if problem:
+                raise ControlError(problem, 409)
+            alt = next((a for a in req.get("alternatives", []) if a["product_id"] == product_id), None)
+            if not alt:
+                raise ControlError("suggest one of the alternatives listed on this request", 400)
+            items = req["cart"].get("items", [])
+            q = int(qty or (items[0].get("qty", 1) if len(items) == 1 else 1))
+            now = clock.now()
+            pre = {"id": new_id("pre"), "org_id": req["org_id"], "member_id": req["member_id"], "merchant_id": req["merchant_id"],
+                   "product_id": product_id, "qty": q, "max_unit_price": int(alt["price_tetri"]), "approver_id": member_id,
+                   "source_request": request_id, "created_at": clock.iso(now), "expires_at": clock.iso(now + PREAPPROVAL_TTL), "used_by": None}
+            self.store.put("preapprovals", pre["id"], pre)
+            req["votes"] = req.get("votes", []) + [{"member_id": member_id, "vote": "suggest", "product_id": product_id, "comment": comment,
+                                                     "at": clock.iso(now), "authority_hash": req.get("authority_hash")}]
+            req["suggestion"] = {"product_id": product_id, "qty": q, "title_ka": alt["title_ka"], "price_tetri": alt["price_tetri"],
+                                 "image_url": alt.get("image_url"), "by": member_id, "by_name": self.name(member_id), "comment": comment}
+            self.audit.append(f"member:{member_id}", "approval.suggest", {"product_id": product_id, "qty": q, "comment": comment},
+                              org_id=req["org_id"], request_id=request_id)
+            self._transition(req, "REJECTED", f"member:{member_id}")
         return self.view(req)
 
     async def veto(self, request_id: str, member_id: str, comment: str | None = None) -> dict[str, Any]:
@@ -561,7 +740,11 @@ class ControlService:
         req = self._req(m["request_id"])
         if req["state"] != "AUTHORIZED":
             return False, f"request is {req['state']}"
-        ok, why = self.mandates.consume(mandate_id, merchant_id, cart_hash)
+        if self.org(req["org_id"]).get("paused"):
+            ok, why = False, "purchases are paused by the sponsor"
+        else:
+            problem = self._authority_problem(req)
+            ok, why = (False, problem) if problem else self.mandates.consume(mandate_id, merchant_id, cart_hash)
         self.audit.append(f"merchant:{merchant_id}", "mandate.consume", {"mandate_id": mandate_id, "ok": ok, "reason": why},
                           org_id=req["org_id"], request_id=req["request_id"])
         if ok:
@@ -732,4 +915,6 @@ class ControlService:
                 "justification": req.get("justification"), "reasons": req.get("reasons"), "votes": req.get("votes"),
                 "eligible": [{"member_id": e, "name": self.name(e)} for e in req.get("eligible", [])],
                 "vetoers": req.get("vetoers", []), "veto_deadline": req.get("veto_deadline"), "history": req.get("history"),
-                "approval_url": req.get("approval_url"), "created_at": req["created_at"], "findings": req.get("findings")}
+                "approval_url": req.get("approval_url"), "created_at": req["created_at"], "findings": req.get("findings"),
+                "alternatives": req.get("alternatives", []), "suggestion": req.get("suggestion"),
+                "policy": f"{req.get('policy_id')}@v{req.get('policy_version')}"}

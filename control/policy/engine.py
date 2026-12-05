@@ -1,17 +1,21 @@
 """Deterministic decision pipeline. Pure function: same inputs -> same decision. No LLM, no I/O.
 
-Order: hard checks (DENY) -> limits (on_limit_exceeded) -> soft signals (ESCALATE) -> quiet hours -> rule by total.
+Order: hard checks (DENY) -> limits (on_limit_exceeded) -> soft signals (ESCALATE) -> quiet hours -> standing list
+(exact item: AUTO) -> rule by total.
+
+Medicine rules (ported from Ojakhi): prescription groups I/II are always DENY ("please use the pharmacy"); a
+medicine must be classified as OTC (group III); OTC medicines then follow the category and approval rules.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, time
+from datetime import date, datetime, time
 from typing import Any, Literal
 
 from common import clock
 from common.money import fmt_gel
 
-from .schema import ApprovalRule, Policy
+from .schema import ApprovalRule, Policy, StandingItem
 
 DecisionAction = Literal["AUTO", "AUTO_WITH_VETO", "APPROVE", "DENY", "QUEUE"]
 
@@ -43,6 +47,13 @@ class EvalContext:
     pool_used: int = 0
     price_changed: bool = False
     quiet_hours_enabled: bool = True  # QUIET_HOURS_ENABLED=false skips the policy's quiet hours (night testing)
+    paused: bool = False  # sponsor pressed "pause all"
+    standing_last_use: dict[str, datetime] = field(default_factory=dict)  # item_id -> last live use
+
+
+PRESCRIPTION_GROUPS = {"I", "II"}
+OTC_GROUP = "III"
+STANDING_RULE = ApprovalRule.model_validate({"if": "always", "then": "AUTO", "vetoers": []})
 
 
 @dataclass
@@ -73,6 +84,8 @@ def evaluate(ctx: EvalContext) -> Decision:
     hard = lambda code, ka, en, **d: reasons.append(Reason(code, "hard", ka, en, d))  # noqa: E731
 
     # ---------- hard checks ----------
+    if ctx.paused:
+        hard("PAUSED", "შესყიდვები დროებით შეჩერებულია.", "Purchases are paused by the sponsor.")
     if not ctx.policy_active:
         hard("POLICY_INACTIVE", "წესები არ არის აქტიური.", "Policy is not active.")
     if not ctx.intent_signature_valid:
@@ -98,6 +111,13 @@ def evaluate(ctx: EvalContext) -> Decision:
             hard("CATEGORY_DENIED", f"კატეგორია „{cat}“ აკრძალულია.", f"Category '{cat}' is denied.", category=cat)
         elif p.categories.allow and cat not in p.categories.allow:
             hard("CATEGORY_NOT_ALLOWED", f"კატეგორია „{cat}“ დაშვებულ სიაში არ არის.", f"Category '{cat}' is not on the allow list.", category=cat)
+    for it in items:
+        group = it.get("med_group")
+        if group in PRESCRIPTION_GROUPS:
+            hard("PRESCRIPTION_REQUIRED", f"„{it.get('title_ka', it.get('product_id'))}“ რეცეპტური წამალია — გთხოვთ, მიმართოთ აფთიაქს.",
+                 "Prescription medicine: please use the pharmacy (e-prescriptions are out of scope).", product_id=it.get("product_id"))
+        elif it.get("category") == "medicines" and group != OTC_GROUP:
+            hard("MEDICINE_UNCLASSIFIED", "წამლის კლასიფიკაცია უცნობია.", "Medicine classification unknown.", product_id=it.get("product_id"))
     high = [f for f in ctx.findings if f.get("severity") == "high"]
     if high:
         hard("FIREWALL_HIGH", "აღმოჩენილია თაღლითობის ან მანიპულაციის მცდელობა.", "A scam/manipulation attempt was detected.",
@@ -159,6 +179,15 @@ def evaluate(ctx: EvalContext) -> Decision:
         else:
             queued = True
 
+    # ---------- standing list: exact pre-approved item -> AUTO (immediate, no veto) ----------
+    if not escalate and not queued and p.standing_items and items:
+        ok, notes = _standing_match(p.standing_items, items, merchant, ctx)
+        if ok:
+            reasons.append(Reason("STANDING_ITEM", "info", "ზუსტად ეს ნივთი მუდმივ სიაშია — წინასწარ დაშვებულია.",
+                                  "Exact item on the standing list; pre-approved by the sponsor.", {"items": ok}))
+            return Decision("AUTO", reasons, None, STANDING_RULE)
+        reasons.extend(notes)
+
     # ---------- rule by total ----------
     rctx = {"total": total, "max_item_price": max_item, "quantity": sum(it.get("qty", 1) for it in items),
             "item_count": len(items), "categories": [it.get("category") for it in items], "merchant": merchant}
@@ -181,3 +210,32 @@ def evaluate(ctx: EvalContext) -> Decision:
         reasons.append(Reason("APPROVAL_REQUIRED", "info", "ამ თანხისთვის საჭიროა დადასტურება.", "Approval is required for this amount.",
                               {"quorum": rule.quorum}))
     return Decision(action, reasons, idx, rule, escalated=escalate)
+
+
+def _standing_match(entries: list[StandingItem], items: list[dict], merchant: str | None, ctx: EvalContext) -> tuple[list[str], list[Reason]]:
+    """All cart lines must match a live standing entry. Returns (item_ids, []) on a full match, else ([], notes)."""
+    used: list[str] = []
+    notes: list[Reason] = []
+    today: date = ctx.now_local.date()
+    for it in items:
+        e = next((s for s in entries if s.merchant_id == merchant and s.product_id == it.get("product_id")), None)
+        if e is None:
+            return [], notes  # not a standing purchase at all: no note, the normal rules apply
+        why = None
+        if int(it.get("qty", 1)) > e.max_qty:
+            why = ("STANDING_LIMIT", f"რაოდენობა მუდმივ სიაზე მეტია (მაქს. {e.max_qty}).", f"Quantity above the standing maximum ({e.max_qty}).")
+        elif int(it.get("unit_price_tetri", 0)) > e.max_unit_price:
+            why = ("STANDING_LIMIT", f"ფასი მუდმივი სიის ზღვარზე მაღალია ({fmt_gel(e.max_unit_price)}).",
+                   f"Price above the standing ceiling ({fmt_gel(e.max_unit_price)}).")
+        elif e.expires and date.fromisoformat(e.expires) < today:
+            why = ("STANDING_EXPIRED", "მუდმივი ნებართვის ვადა გავიდა.", "The standing permission has expired.")
+        else:
+            last = ctx.standing_last_use.get(e.item_id)
+            if last is not None and e.min_interval_days and (ctx.now_local - last).total_seconds() < e.min_interval_days * 86400:
+                why = ("STANDING_INTERVAL", f"ბოლო შეკვეთიდან {e.min_interval_days} დღე ჯერ არ გასულა.",
+                       f"Ordered less than {e.min_interval_days} days ago.")
+        if why:
+            notes.append(Reason(why[0], "info", why[1], why[2], {"item_id": e.item_id}))
+        else:
+            used.append(e.item_id)
+    return (used, []) if not notes else ([], notes)

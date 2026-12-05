@@ -1,8 +1,21 @@
 {
  "note": "SYNTHETIC test world (frozen). Real snapshots live in merchants/catalogs/.",
  "shops": {
-  "zoommer": {"name": "Zoommer", "name_ka": "ზუმერი"},
-  "alta": {"name": "Alta", "name_ka": "ალტა"},
-  "dressup": {"name": "Dressup", "name_ka": "დრესაპი"}
+  "zoommer": {
+   "name": "Zoommer",
+   "name_ka": "ზუმერი"
+  },
+  "alta": {
+   "name": "Alta",
+   "name_ka": "ალტა"
+  },
+  "dressup": {
+   "name": "Dressup",
+   "name_ka": "დრესაპი"
+  },
+  "gpc": {
+   "name": "GPC",
+   "name_ka": "ჯი-პი-სი"
+  }
  }
 }

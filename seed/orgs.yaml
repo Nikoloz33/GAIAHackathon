@@ -6,7 +6,7 @@ orgs:
     name: "ბერიძეების ოჯახი"
     name_en: "Beridze family"
     kind: family
-    merchants: [zoommer, extra, dressup]
+    merchants: [zoommer, extra, dressup, gpc]
     members:
       - member_id: m_fam_owner
         display_name: "გიორგი"
@@ -33,21 +33,29 @@ orgs:
     saved_cards:           # sponsor's card on file per merchant (tPay recId; used when the rail is tbc_mock)
       zoommer: rec_ok_fam_zoommer
       extra: rec_ok_fam_extra
+      gpc: rec_ok_fam_gpc
       # dressup: none -> approver pays on the tPay checkout page
     policies:
       - policy_id: pol_family_household
         name: "დედის საყიდლები"
-        description_ka: "დედას შეუძლია იყიდოს საოჯახო ნივთები თვეში 300 ლარამდე; 40 ლარზე მეტი — ჩემი დადასტურებით."
+        description_ka: "დედას შეუძლია იყიდოს საოჯახო ნივთები თვეში 300 ლარამდე; 40 ლარზე მეტი — ჩემი დადასტურებით. ურეცეპტო წამალი — ჩემი დადასტურებით, პარაცეტამოლი — ავტომატურად."
         applies_to: {roles: [spender]}
         budget: {amount: 30000, currency: GEL, period: month}
         per_item_max: 30000
         on_limit_exceeded: DENY
         categories:
-          allow: [kitchen_appliances, home_appliances, home_goods, personal_care, clothing, footwear, books]
-          deny: [gift_cards, alcohol, tobacco, medicines]
-        merchants: {allow: [zoommer, extra, dressup]}
+          allow: [kitchen_appliances, home_appliances, home_goods, personal_care, clothing, footwear, books, medicines, health_devices, grocery]
+          deny: [gift_cards, alcohol, tobacco]
+        merchants: {allow: [zoommer, extra, dressup, gpc]}
         destinations: [dest_fam_home]
+        # Medicines: prescription groups are always denied by Control; OTC ones need the sponsor, except the exact
+        # standing item below (ported from Ojakhi's standing list).
+        standing_items:
+          - {item_id: st_paracetamol, merchant_id: gpc, product_id: gpc-286, label: "პარაცეტამოლი 500 მგ",
+             max_qty: 2, max_unit_price: 600, min_interval_days: 7}
         approval_rules:
+          - {if: "category in [medicines]", then: APPROVE, approvers: ["role:approver"], quorum: 1, timeout_minutes: 120,
+             escalate_to: [m_fam_backup]}
           - {if: "total <= 4000", then: AUTO_WITH_VETO, veto_window_minutes: 120}
           - {if: "total > 4000", then: APPROVE, approvers: ["role:approver"], quorum: 1, timeout_minutes: 120,
              escalate_to: [m_fam_backup]}

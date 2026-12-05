@@ -5,6 +5,7 @@ Amounts are integer tetri. A policy is validated when saved; activation is a sep
 from __future__ import annotations
 
 import re
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -91,6 +92,26 @@ class QuietHours(BaseModel):
         return v
 
 
+class StandingItem(BaseModel):
+    """Exact item the sponsor pre-approved (ported from Ojakhi's standing list): AUTO, no veto window, only when
+    shop, product, quantity, unit price, interval and expiry all match. Anything else follows the approval rules."""
+    item_id: str
+    merchant_id: str
+    product_id: str
+    label: str | None = None
+    max_qty: int = Field(1, ge=1, le=100)
+    max_unit_price: int = Field(ge=0)
+    min_interval_days: int = Field(0, ge=0, le=365)
+    expires: str | None = None  # YYYY-MM-DD (inclusive)
+
+    @field_validator("expires")
+    @classmethod
+    def _date(cls, v: str | None) -> str | None:
+        if v is not None:
+            date.fromisoformat(v)
+        return v
+
+
 class SpenderProfile(BaseModel):
     language: str = "ka"
     tone: Literal["simple", "concise", "standard"] = "standard"
@@ -114,6 +135,7 @@ class Policy(BaseModel):
     velocity: Velocity | None = None
     quiet_hours: QuietHours | None = None
     spender_profile: SpenderProfile = Field(default_factory=SpenderProfile)
+    standing_items: list[StandingItem] = Field(default_factory=list)
     requires_invoice: bool = False
     expires_at: str | None = None
 
@@ -132,6 +154,9 @@ class Policy(BaseModel):
                 raise ValueError(f"approval rules leave a gap: no rule matches total={total} tetri")
         if self.categories.allow and set(self.categories.allow) & set(self.categories.deny):
             raise ValueError("a category cannot be both allowed and denied")
+        ids = [s.item_id for s in self.standing_items]
+        if len(ids) != len(set(ids)):
+            raise ValueError("standing item ids must be unique")
         return self
 
     def matching_rule(self, ctx: dict) -> tuple[int, ApprovalRule] | None:

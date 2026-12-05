@@ -42,6 +42,8 @@ TAXONOMY: dict[str, tuple[str, str]] = {
     "alcohol": ("ალკოჰოლი", "Alcohol"),
     "tobacco": ("თამბაქო", "Tobacco"),
     "medicines": ("მედიკამენტები", "Medicines"),
+    "health_devices": ("სამედიცინო მოწყობილობები", "Health devices"),
+    "grocery": ("სურსათი", "Grocery"),
 }
 
 _WORD = re.compile(r"[\wა-ჿ]+", re.UNICODE)
@@ -49,7 +51,7 @@ _WORD = re.compile(r"[\wა-ჿ]+", re.UNICODE)
 # Agent-facing fields only. Seed metadata (red-team markers, `synthetic`, tags) never leaves this module.
 PUBLIC_FIELDS = ("id", "title_ka", "title_en", "brand", "category", "price_tetri", "old_price_tetri", "currency",
                  "stock", "delivery_days", "image_url")
-DETAIL_FIELDS = ("shop_category", "seller", "source_url")
+DETAIL_FIELDS = ("shop_category", "seller", "source_url", "med_group")
 SORTS = ("relevance", "price_asc", "price_desc")
 MAX_LIMIT = 20
 

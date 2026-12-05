@@ -1,7 +1,7 @@
 """Merchant gateway: one UCP-style MCP server per shop + internal REST.
 
     uvicorn merchants.app:app --port 8003
-MCP endpoints: /{shop}/mcp for every shop in <CATALOG_DIR>/shops.json (demo: zoommer, extra, dressup)
+MCP endpoints: /{shop}/mcp for every shop in <CATALOG_DIR>/shops.json (demo: zoommer, extra, dressup, gpc)
 """
 from __future__ import annotations
 
@@ -11,8 +11,9 @@ from contextlib import AsyncExitStack, asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.staticfiles import StaticFiles
 
-from common.config import get_settings
+from common.config import ROOT, get_settings
 from common.crypto import Signer
 from common.db import DocStore
 from common.service_auth import json_body, require_service, sign_headers
@@ -39,11 +40,16 @@ class HttpControlClient:
         r = await self.http.get(f"{self.base}/v1/mandates/{mandate_id}", headers=sign_headers(self.secret, self.caller))
         return r.json() if r.status_code == 200 else None
 
-    async def consume_mandate(self, mandate_id: str, merchant_id: str, cart_hash: str) -> bool:
+    async def consume_mandate(self, mandate_id: str, merchant_id: str, cart_hash: str) -> tuple[bool, str]:
         body = json_body({"merchant_id": merchant_id, "cart_hash": cart_hash})
         r = await self.http.post(f"{self.base}/v1/mandates/{mandate_id}/consume", content=body,
                                  headers={**sign_headers(self.secret, self.caller, body), "content-type": "application/json"})
-        return r.status_code == 200
+        if r.status_code == 200:
+            return True, "ok"
+        try:
+            return False, r.json().get("reason") or "refused"
+        except Exception:
+            return False, f"control returned {r.status_code}"
 
     async def public_key(self) -> str:
         if not self._pk:
@@ -110,6 +116,10 @@ def create_app(*, store: DocStore | None = None, payments_factory=None,
     @app.get("/health")
     async def health():
         return {"ok": True, "service": "merchants", "shops": list(services)}
+
+    media = ROOT / "merchants" / "media"
+    if media.is_dir():  # local product photos for curated items (e.g. the GPC pharmacy list)
+        app.mount("/media", StaticFiles(directory=media), name="media")
 
     @app.get("/registry")
     async def registry():

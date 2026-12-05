@@ -37,12 +37,14 @@ def build_mcp(svc: ControlService, token_getter: TokenGetter = header_token) -> 
         return svc.allowance(session(ctx))
 
     @srv.tool()
-    async def propose_payment(merchant_id: str, cart_id: str, justification: str, ctx: Context) -> dict[str, Any]:
+    async def propose_payment(merchant_id: str, cart_id: str, justification: str, ctx: Context,
+                              alternatives: list[str] | None = None) -> dict[str, Any]:
         """Ask the Control service to authorise paying for a merchant-signed cart. justification: why this item was
-        chosen (compared options, the spender's need), shown to approvers. Returns decision AUTO (with
-        payment_mandate_id), PENDING_APPROVAL, QUEUED or DENIED with reasons."""
+        chosen (compared options, the spender's need), shown to approvers. alternatives: up to 3 other product ids
+        from the SAME shop that you compared; an approver may suggest one of them instead. Returns decision AUTO
+        (with payment_mandate_id), PENDING_APPROVAL, QUEUED or DENIED with reasons."""
         try:
-            return await svc.propose(session(ctx), merchant_id, cart_id, justification)
+            return await svc.propose(session(ctx), merchant_id, cart_id, justification, alternatives=alternatives)
         except ControlError as e:
             raise ToolError(str(e)) from e
 

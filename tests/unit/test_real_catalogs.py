@@ -20,7 +20,18 @@ def cats():
 
 
 def test_registry_lists_exactly_the_snapshotted_shops():
-    assert set(load_shops(BASE)) == set(SHOPS)
+    assert set(load_shops(BASE)) == set(SHOPS) | {"gpc"}
+
+
+def test_pharmacy_catalog_is_curated_and_classified():
+    """GPC: a small hand-curated pharmacy list (from Ojakhi's fixtures). Every medicine carries a group; photos are local."""
+    rows = json.loads((BASE / "gpc" / "catalog.json").read_text(encoding="utf-8"))
+    assert rows and all(r["id"].startswith("gpc-") and r["category"] in TAXONOMY for r in rows)
+    meds = [r for r in rows if r["category"] == "medicines"]
+    assert meds and all(r["med_group"] in ("I", "II", "III") for r in meds)
+    assert any(r["med_group"] == "II" for r in meds), "the prescription DENY scene needs one prescription item"
+    for r in rows:
+        assert (ROOT / "merchants" / "media" / r["image_url"].removeprefix("/media/")).exists()
 
 
 @pytest.mark.parametrize("shop", SHOPS)

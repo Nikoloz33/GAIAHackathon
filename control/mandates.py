@@ -83,6 +83,8 @@ class MandateService:
                     "approvals": approvals,
                     "quorum": {"required": req.get("quorum") or 0, "met": len([a for a in approvals if a.get("vote") == "approve"])},
                     "decision": req.get("decision"),
+                    # revision-bound authority: approvals are for this exact cart under this policy version
+                    "authority_hash": req.get("authority_hash"),
                 },
             }
             doc = {"mandate_id": mid, "request_id": req["request_id"], "payload": payload, "signature": self.signer.sign(payload),

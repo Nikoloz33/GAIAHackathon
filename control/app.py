@@ -199,6 +199,40 @@ def create_app(svc: ControlService | None = None, tick_every: float = 1.0) -> Fa
         b = await _json(req)
         return svc.vote(request_id, m["member_id"], "reject", b.get("comment"))
 
+    @app.post("/v1/requests/{request_id}/suggest")
+    async def suggest(request_id: str, req: Request):
+        """Approve & suggest: decline this item, pre-approve one of the alternatives the agent compared."""
+        m = demo_member(req)
+        b = await _json(req)
+        if not b.get("product_id"):
+            raise HTTPException(400, "product_id required")
+        return svc.suggest(request_id, m["member_id"], b["product_id"], b.get("qty"), b.get("comment"))
+
+    # ---------- sponsor settings (each edit = new signed policy version) + pause all ----------
+    @app.get("/v1/orgs/{org_id}/settings")
+    async def get_settings_(org_id: str):
+        o = svc.org(org_id)
+        active = sorted(svc.store.list("policies", lambda p: p["org_id"] == org_id and p["status"] == "active"), key=lambda p: p["policy_id"])
+        return {"org_id": org_id, "paused": bool(o.get("paused")),
+                "policies": [{"policy_id": p["policy_id"], "version": p["version"], "document": p["document"],
+                              "activated_by": p.get("activated_by"), "activated_at": p.get("activated_at")} for p in active]}
+
+    @app.post("/v1/orgs/{org_id}/settings")
+    async def update_settings(org_id: str, req: Request):
+        m = demo_member(req)
+        b = await _json(req)
+        if not b.get("policy_id") or not isinstance(b.get("changes"), dict):
+            raise HTTPException(400, "policy_id and changes{} required")
+        doc = svc.update_settings(org_id, m["member_id"], b["policy_id"], b["changes"])
+        return {"policy_id": doc["policy_id"], "version": doc["version"], "document": doc["document"]}
+
+    @app.post("/v1/orgs/{org_id}/pause")
+    async def pause(org_id: str, req: Request):
+        m = demo_member(req)
+        b = await _json(req)
+        o = svc.set_paused(org_id, m["member_id"], bool(b.get("paused", True)))
+        return {"org_id": org_id, "paused": bool(o.get("paused"))}
+
     @app.post("/v1/requests/{request_id}/veto")
     async def veto(request_id: str, req: Request):
         m = demo_member(req)

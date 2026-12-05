@@ -33,7 +33,7 @@ class InProcControl:
         return {"payload": m["payload"], "signature": m["signature"]} if m else None
 
     async def consume_mandate(self, mandate_id, merchant_id, cart_hash):
-        return self.svc.consume_mandate(mandate_id, merchant_id, cart_hash)[0]
+        return self.svc.consume_mandate(mandate_id, merchant_id, cart_hash)
 
     async def public_key(self):
         return self.svc.signer.public_key_b64()
