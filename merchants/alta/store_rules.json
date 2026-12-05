@@ -1,0 +1,8 @@
+{
+ "shipping_tetri": 500,
+ "free_shipping_from_tetri": 15000,
+ "return_days": 14,
+ "non_returnable_categories": [
+  "alcohol"
+ ]
+}

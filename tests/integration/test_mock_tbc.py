@@ -1,4 +1,4 @@
-﻿"""Contract tests for the mock TBC tPay service (shape per CLAUDE.md Â§6 + developers.tbcbank.ge)."""
+"""Contract tests for the mock TBC tPay service (shape per CLAUDE.md Â§6 + developers.tbcbank.ge)."""
 import asyncio
 
 import httpx

@@ -1,4 +1,4 @@
-﻿"""MOCK TBC E-Commerce (tPay) service. Same paths and shapes as the real API (CLAUDE.md Â§6),
+"""MOCK TBC E-Commerce (tPay) service. Same paths and shapes as the real API (CLAUDE.md Â§6),
 so switching to the real sandbox is a TBC_BASE_URL change. Everything under /mock/* is MOCK-only.
 
 Run: uvicorn mock_tbc.app:app --port 8001
