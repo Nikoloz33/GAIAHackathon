@@ -55,8 +55,11 @@ class Backend:
         self.http = http or httpx.AsyncClient(timeout=httpx.Timeout(30, read=180))
 
     async def control(self, method: str, path: str, member: str | None = None, body: Any = None) -> Any:
-        headers = {"X-Demo-Member": member} if member else {}
-        r = await self.http.request(method, f"{self.s.control_url}{path}", json=body, headers=headers)
+        raw = json_body(body) if body is not None else b""
+        headers = sign_headers(self.s.service_shared_secret, "gateway", raw, subject=member)  # signed identity, not a header
+        if body is not None:
+            headers["content-type"] = "application/json"
+        r = await self.http.request(method, f"{self.s.control_url}{path}", content=raw or None, headers=headers)
         if r.status_code >= 400:
             try:
                 msg = r.json().get("error") or r.json().get("detail")

@@ -141,7 +141,8 @@ def create_app(svc: AgentService | None = None, follow: bool = True, voice: Voic
             task.cancel()
 
     app = FastAPI(title=f"{PRODUCT_NAME} agent", lifespan=lifespan)
-    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+    app.add_middleware(CORSMiddleware, allow_origins=[s.gateway_url.rstrip("/")], allow_methods=["GET", "POST"],
+                       allow_headers=["content-type"])  # browsers reach services only through the gateway
 
     def S() -> AgentService:
         return state["svc"]

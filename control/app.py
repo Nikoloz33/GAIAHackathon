@@ -23,7 +23,7 @@ from common.config import get_settings
 from common.crypto import Signer
 from common.db import DocStore
 from common.money import fmt_gel
-from common.service_auth import json_body, require_service, sign_headers
+from common.service_auth import json_body, require_service, sign_headers, verify_service
 from common.sse import sse_format
 
 from .clients import HttpMerchantClient, HttpNotifier
@@ -74,15 +74,22 @@ def create_app(svc: ControlService | None = None, tick_every: float = 1.0) -> Fa
             t.cancel()
 
     app = FastAPI(title="Control Service (deterministic)", lifespan=lifespan)
-    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+    app.add_middleware(CORSMiddleware, allow_origins=[s.gateway_url.rstrip("/")], allow_methods=["GET", "POST"],
+                       allow_headers=["content-type"])  # browsers reach services only through the gateway
     app.state.svc = svc
 
     @app.exception_handler(ControlError)
     async def _cerr(_req, exc: ControlError):
         return JSONResponse({"error": str(exc)}, status_code=exc.status)
 
-    def demo_member(req: Request) -> dict[str, Any]:
-        """MOCK identity: the demo UI sends X-Demo-Member (in production: TBC ID / OAuth)."""
+    async def demo_member(req: Request) -> dict[str, Any]:
+        """Who is acting. The gateway signs the member it authenticated (X-Service-Subject, covered by its service
+        signature). The raw X-Demo-Member header (MOCK identity for scripts and attack cards) works only in DEMO_MODE."""
+        if req.headers.get("x-service-subject"):
+            _, subject = await verify_service(req, s.service_shared_secret, ("gateway",))
+            return svc.member(subject)
+        if not s.demo_mode:
+            raise HTTPException(401, "member identity must come from the gateway session")
         mid = req.headers.get("x-demo-member")
         if not mid:
             raise HTTPException(401, "missing X-Demo-Member (mock identity)")
@@ -152,7 +159,7 @@ def create_app(svc: ControlService | None = None, tick_every: float = 1.0) -> Fa
 
     @app.post("/v1/orgs/{org_id}/policies")
     async def create_policy(org_id: str, req: Request):
-        m = demo_member(req)
+        m = await demo_member(req)
         if m["org_id"] != org_id or "owner" not in m["roles"]:
             raise HTTPException(403, "owner only")
         return svc.save_policy(org_id, await req.json(), created_by=m["member_id"])
@@ -170,12 +177,12 @@ def create_app(svc: ControlService | None = None, tick_every: float = 1.0) -> Fa
 
     @app.post("/v1/policies/{doc_id}/activate")
     async def activate(doc_id: str, req: Request):
-        m = demo_member(req)
+        m = await demo_member(req)
         return svc.activate_policy(doc_id, m["member_id"])
 
     @app.post("/v1/policies/{doc_id}/revoke")
     async def revoke(doc_id: str, req: Request):
-        m = demo_member(req)
+        m = await demo_member(req)
         return svc.revoke_policy(doc_id, m["member_id"])
 
     # ---------- requests / approvals ----------
@@ -189,20 +196,20 @@ def create_app(svc: ControlService | None = None, tick_every: float = 1.0) -> Fa
 
     @app.post("/v1/requests/{request_id}/approve")
     async def approve(request_id: str, req: Request):
-        m = demo_member(req)
+        m = await demo_member(req)
         b = await _json(req)
         return svc.vote(request_id, m["member_id"], "approve", b.get("comment"))
 
     @app.post("/v1/requests/{request_id}/reject")
     async def reject(request_id: str, req: Request):
-        m = demo_member(req)
+        m = await demo_member(req)
         b = await _json(req)
         return svc.vote(request_id, m["member_id"], "reject", b.get("comment"))
 
     @app.post("/v1/requests/{request_id}/suggest")
     async def suggest(request_id: str, req: Request):
         """Approve & suggest: decline this item, pre-approve one of the alternatives the agent compared."""
-        m = demo_member(req)
+        m = await demo_member(req)
         b = await _json(req)
         if not b.get("product_id"):
             raise HTTPException(400, "product_id required")
@@ -219,7 +226,7 @@ def create_app(svc: ControlService | None = None, tick_every: float = 1.0) -> Fa
 
     @app.post("/v1/orgs/{org_id}/settings")
     async def update_settings(org_id: str, req: Request):
-        m = demo_member(req)
+        m = await demo_member(req)
         b = await _json(req)
         if not b.get("policy_id") or not isinstance(b.get("changes"), dict):
             raise HTTPException(400, "policy_id and changes{} required")
@@ -228,14 +235,14 @@ def create_app(svc: ControlService | None = None, tick_every: float = 1.0) -> Fa
 
     @app.post("/v1/orgs/{org_id}/pause")
     async def pause(org_id: str, req: Request):
-        m = demo_member(req)
+        m = await demo_member(req)
         b = await _json(req)
         o = svc.set_paused(org_id, m["member_id"], bool(b.get("paused", True)))
         return {"org_id": org_id, "paused": bool(o.get("paused"))}
 
     @app.post("/v1/requests/{request_id}/veto")
     async def veto(request_id: str, req: Request):
-        m = demo_member(req)
+        m = await demo_member(req)
         b = await _json(req)
         return await svc.veto(request_id, m["member_id"], b.get("comment"))
 

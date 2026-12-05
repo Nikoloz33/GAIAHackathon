@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     tpay_client_secret: str = "mock-secret-change-me"
 
     service_shared_secret: str = "dev-only-shared-secret"
+    # Per-service signing keys, e.g. SERVICE_KEYS='{"agent":"…","gateway":"…"}'; missing ones derive from the shared secret.
+    service_keys: dict[str, str] = {}
     keys_dir: str = ".keys"
     data_dir: str = "data"
     # Catalog snapshots (shops.json + <shop>/catalog.json) and demo seed. Tests point these at tests/fixtures.

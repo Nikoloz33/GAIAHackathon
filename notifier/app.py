@@ -36,7 +36,8 @@ def create_app(store: DocStore | None = None, secret: str | None = None) -> Fast
     bus = Broadcaster()
     app = FastAPI(title=f"{PRODUCT_NAME} mock notifier")
     app.state.bus = bus
-    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+    app.add_middleware(CORSMiddleware, allow_origins=[s.gateway_url.rstrip("/")], allow_methods=["GET", "POST"],
+                       allow_headers=["content-type"])  # browsers reach services only through the gateway
 
     @app.get("/health")
     async def health():
