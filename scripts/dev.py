@@ -26,6 +26,7 @@ PIDS = ROOT / "data" / "dev.pids"
 SERVICES = [  # order matters: dependencies first
     ("mock_tbc", "mock_tbc.app:app", 8001),
     ("notifier", "notifier.app:app", 8005),
+    ("payments", "payments.app:app", 8006),
     ("merchants", "merchants.app:app", 8003),
     ("control", "control.app:app", 8002),
     ("agent", "agent.app:app", 8004),

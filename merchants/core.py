@@ -2,7 +2,8 @@
 
 Simulated merchant backend (CLAUDE.md §7.10). Trust rules:
 - a cart is only charged with a Control-signed payment mandate bound to its hash (hard rule 4);
-- a tPay callback body is never trusted: every callback triggers GET /payments/{payId}.
+- the merchant never talks to a bank: the payments service owns the rails (tPay mock, Flitt sandbox) and the
+  sponsor's saved cards; a payment notification is never trusted, every one triggers a verified status query.
 """
 from __future__ import annotations
 
@@ -19,8 +20,9 @@ from common.crypto import Signer, hash_obj, verify_signature
 from common.db import DocStore
 from common.ids import new_id
 
+from payments.service import PaymentsError
+
 from .catalog import SHOPS, Catalog
-from .tpay_client import TpayAPIError, TpayClient, tetri
 
 log = logging.getLogger("merchants")
 DEST_RE = re.compile(r"^dest_[a-z0-9_]{2,40}$")
@@ -40,18 +42,27 @@ class ControlAPI(Protocol):
     async def send_event(self, event: dict) -> None: ...
 
 
+class PaymentsAPI(Protocol):
+    """payments.service.PaymentsService in-process, payments.client.HttpPaymentsClient over HTTP."""
+    async def create(self, **kw: Any) -> dict: ...
+    async def get(self, payment_id: str) -> dict: ...
+    async def capture(self, payment_id: str) -> dict: ...
+    async def void(self, payment_id: str) -> dict: ...
+    async def refund(self, payment_id: str, amount_tetri: int) -> dict: ...
+
+
 class MerchantService:
-    def __init__(self, shop: str, catalog: Catalog, store: DocStore, signer: Signer, tpay: TpayClient,
+    def __init__(self, shop: str, catalog: Catalog, store: DocStore, signer: Signer, payments: PaymentsAPI,
                  control: ControlAPI, *, public_base: str):
         self.shop = shop
         self.info = SHOPS.get(shop, {"name": shop, "name_ka": shop})
         self.catalog = catalog
         self.store = store
         self.signer = signer
-        self.tpay = tpay
+        self.payments = payments
         self.control = control
         self.public_base = public_base.rstrip("/")
-        self.tpay_scenario: str | None = None  # MOCK fault injection (demo/tests)
+        self.payment_scenario: str | None = None  # MOCK tPay fault injection (demo/tests)
         self._locks: dict[str, asyncio.Lock] = {}
 
     # ---------------- catalog ----------------
@@ -139,13 +150,6 @@ class MerchantService:
         return {"payload": doc["payload"], "hash": doc["hash"], "signature": doc["signature"], "status": doc["status"],
                 "public_key": self.signer.public_key_b64()}
 
-    # ---------------- saved cards (sponsor's card on file, per merchant) ----------------
-    def save_card(self, org_id: str, rec_id: str, card_mask: str = "") -> None:
-        self.store.put("saved_cards", f"{self.shop}:{org_id}", {"shop": self.shop, "org_id": org_id, "rec_id": rec_id, "card_mask": card_mask})
-
-    def saved_card(self, org_id: str) -> dict | None:
-        return self.store.get("saved_cards", f"{self.shop}:{org_id}")
-
     # ---------------- checkout ----------------
     async def complete_checkout(self, cart_id: str, payment_mandate_id: str) -> dict[str, Any]:
         doc = self._cart(cart_id)
@@ -181,32 +185,22 @@ class MerchantService:
             "order_id": order_id, "shop": self.shop, "cart_id": cart_id, "mandate_id": payment_mandate_id,
             "request_id": payload.get("request_id"), "org_id": payload.get("org_id"), "capture_mode": payload.get("capture_mode", "immediate"),
             "items": cart["items"], "total_tetri": cart["total_tetri"], "destination_ref": cart["destination_ref"],
-            "status": "PAYMENT_PENDING", "pay_id": None, "rec_id": None, "approval_url": None, "result_code": None,
+            "status": "PAYMENT_PENDING", "pay_id": None, "rail": None, "approval_url": None, "result_code": None,
             "confirmed_tetri": 0, "returned_tetri": 0, "returns": [], "created_at": clock.iso(), "paid_at": None,
         }
         self._reserve_stock(cart["items"], -1)
         self.store.put("orders", order_id, order)
 
-        card = self.saved_card(order["org_id"])
         try:
-            if card:
-                r = await self.tpay.execute_saved_card(card["rec_id"], cart["total_tetri"], merchant_payment_id=order_id,
-                                                       pre_auth=True, scenario=self.tpay_scenario)
-                self._set(order_id, pay_id=r["payId"], rec_id=card["rec_id"])
-            else:
-                r = await self.tpay.create_payment(
-                    cart["total_tetri"], merchant_payment_id=order_id, return_url=f"{self.public_base}/{self.shop}/return",
-                    callback_url=f"{self.public_base}/{self.shop}/tpay/callback", description=f"{self.info['name']} {order_id}"[:30],
-                    pre_auth=True, shipping_tetri=cart["shipping_tetri"], scenario=self.tpay_scenario)
-                approval = next((l["uri"] for l in r.get("links", []) if l.get("rel") == "approval_url"), None)
-                self._set(order_id, pay_id=r["payId"], status="AWAITING_PAYER", approval_url=approval)
+            r = await self.payments.create(shop=self.shop, org_id=order["org_id"], order_id=order_id, amount_tetri=cart["total_tetri"],
+                                           shipping_tetri=cart["shipping_tetri"], description=f"{self.info['name']} {order_id}",
+                                           preauth=True, scenario=self.payment_scenario)
+            self._set(order_id, pay_id=r["payment_id"], rail=r.get("rail"), bank_ref=r.get("provider_ref"))
+            if r["status"] == "AWAITING_PAYER":
+                self._set(order_id, status="AWAITING_PAYER", approval_url=r.get("approval_url"))
                 await self._emit(self.get_order(order_id), "AWAITING_PAYER")
-        except TpayAPIError as e:
-            self._set(order_id, status="FAILED", result_code=e.result_code or "decline_general")
-            self._reserve_stock(cart["items"], +1)
-            await self._emit(self.get_order(order_id), "FAILED")
-        except Exception as e:  # bank unreachable after retries: the order stays pending; reconcile will verify
-            log.warning("tPay unreachable for %s: %s", order_id, e)
+        except Exception as e:  # payments unreachable: the order stays pending; reconcile verifies
+            log.warning("payments unreachable for %s: %s", order_id, e)
         await self.refresh(order_id)
         o = self.get_order(order_id)
         return {"order_id": order_id, "status": o["status"], "approval_url": o["approval_url"], "total": o["total_tetri"],
@@ -235,8 +229,8 @@ class MerchantService:
                 p["stock"] = p.get("stock", 0) + sign * i["qty"]
 
     async def handle_callback(self, body: dict[str, Any]) -> None:
-        """tPay callback: body is {"PaymentId"} only and is NOT trusted. We look up and GET-verify."""
-        pay_id = body.get("PaymentId") if isinstance(body, dict) else None
+        """Payment notification from the payments service: {"payment_id"} only, NOT trusted. We look up and verify."""
+        pay_id = body.get("payment_id") if isinstance(body, dict) else None
         if not pay_id:
             return
         orders = self.store.list("orders", lambda o: o.get("shop") == self.shop and o.get("pay_id") == pay_id)
@@ -251,7 +245,7 @@ class MerchantService:
             if not o.get("pay_id"):
                 return o
             try:
-                d = await self.tpay.get_payment(o["pay_id"])  # payment verification step
+                d = await self.payments.get(o["pay_id"])  # payment verification step (status query at the provider)
             except Exception as e:
                 log.warning("verify %s failed: %s", o["pay_id"], e)
                 return o
@@ -262,27 +256,33 @@ class MerchantService:
         return o
 
     async def _apply(self, o: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
+        """Apply a verified, rail-neutral payment status (see payments/rails/base.py)."""
         st, cur = d.get("status"), o["status"]
         fields: dict[str, Any] = {"bank_status": st, "verified_at": clock.iso()}
+        if d.get("provider_ref"):
+            fields["bank_ref"] = d["provider_ref"]
         event = None
-        if st == "WaitingConfirm" and cur in OPEN_PAYMENT:
+        if st == "HELD" and cur in OPEN_PAYMENT:
             fields["status"], event = "HELD", "HELD"
-        elif st == "Succeeded" and cur in (*OPEN_PAYMENT, "HELD"):
-            fields.update(status="PAID", confirmed_tetri=tetri(d.get("confirmedAmount") or d.get("amount")), paid_at=clock.iso())
+        elif st == "PAID" and cur in (*OPEN_PAYMENT, "HELD"):
+            fields.update(status="PAID", confirmed_tetri=int(d.get("confirmed_tetri") or o["total_tetri"]), paid_at=clock.iso())
             event = "CAPTURED"
-        elif st in ("Failed", "Expired") and cur in OPEN_PAYMENT:
-            fields.update(status="FAILED", result_code=d.get("resultCode") or ("expired" if st == "Expired" else "decline_general"))
+        elif st in ("FAILED", "EXPIRED") and cur in OPEN_PAYMENT:
+            fields.update(status="FAILED", result_code=d.get("result_code") or ("expired" if st == "EXPIRED" else "decline_general"))
             self._reserve_stock(o["items"], +1)
             event = "FAILED"
-        elif st == "Returned" and cur == "HELD":
-            fields.update(status="VOIDED", returned_tetri=tetri(d.get("returnedAmount")))
+        elif st == "VOIDED" and cur in ("HELD", *OPEN_PAYMENT):
+            fields.update(status="VOIDED", returned_tetri=int(d.get("returned_tetri") or 0))
             self._reserve_stock(o["items"], +1)
             event = "VOIDED"
-        elif st in ("Returned", "PartialReturned") and cur in ("PAID", "PARTIALLY_REFUNDED"):
-            returned = tetri(d.get("returnedAmount"))
+        elif st in ("REFUNDED", "PARTIALLY_REFUNDED") and cur in ("PAID", "PARTIALLY_REFUNDED"):
+            returned = int(d.get("returned_tetri") or 0)
             if returned != o.get("returned_tetri"):
-                fields.update(status="REFUNDED" if st == "Returned" else "PARTIALLY_REFUNDED", returned_tetri=returned)
-                event = fields["status"]
+                fields.update(status=st, returned_tetri=returned)
+                event = st
+        elif st == "AWAITING_PAYER" and cur == "PAYMENT_PENDING":
+            fields.update(status="AWAITING_PAYER", approval_url=d.get("approval_url"))
+            event = "AWAITING_PAYER"
         o = self._set(o["order_id"], **fields)
         if event:
             await self._emit(o, event)
@@ -291,7 +291,7 @@ class MerchantService:
     async def _emit(self, o: dict[str, Any], event: str) -> None:
         ev = {"event_id": new_id("mev"), "merchant_id": self.shop, "event": event, "order_id": o["order_id"],
               "request_id": o.get("request_id"), "mandate_id": o.get("mandate_id"), "org_id": o.get("org_id"),
-              "pay_id": o.get("pay_id"), "total_tetri": o.get("total_tetri"), "confirmed_tetri": o.get("confirmed_tetri"),
+              "pay_id": o.get("pay_id"), "bank_ref": o.get("bank_ref"), "rail": o.get("rail"), "total_tetri": o.get("total_tetri"), "confirmed_tetri": o.get("confirmed_tetri"),
               "returned_tetri": o.get("returned_tetri"), "result_code": o.get("result_code"),
               "approval_url": o.get("approval_url"), "at": clock.iso()}
         try:
@@ -309,10 +309,10 @@ class MerchantService:
             if o["status"] != "HELD":
                 raise MerchantError(f"cannot capture order in status {o['status']}")
             try:
-                await self.tpay.complete(o["pay_id"], o["total_tetri"])
-            except TpayAPIError as e:
+                d = await self.payments.capture(o["pay_id"])
+            except PaymentsError as e:
                 raise MerchantError(f"capture failed: {e}") from e
-            o = await self._apply(o, await self.tpay.get_payment(o["pay_id"]))
+            o = await self._apply(o, d)
         return o
 
     async def void(self, order_id: str) -> dict[str, Any]:
@@ -324,10 +324,10 @@ class MerchantService:
             if o["status"] != "HELD":
                 raise MerchantError(f"cannot void order in status {o['status']}")
             try:
-                await self.tpay.cancel(o["pay_id"])
-            except TpayAPIError as e:
+                d = await self.payments.void(o["pay_id"])
+            except PaymentsError as e:
                 raise MerchantError(f"void failed: {e}") from e
-            o = await self._apply(o, await self.tpay.get_payment(o["pay_id"]))
+            o = await self._apply(o, d)
         return o
 
     async def reconcile(self) -> None:
@@ -372,11 +372,11 @@ class MerchantService:
             if amount <= 0:
                 raise MerchantError("nothing left to refund")
             try:
-                await self.tpay.cancel(o["pay_id"], amount)
-            except TpayAPIError as e:
-                raise MerchantError(f"refund rejected by the bank: {e}") from e
+                d = await self.payments.refund(o["pay_id"], amount)
+            except PaymentsError as e:
+                raise MerchantError(f"refund rejected: {e}") from e
             ret = {"return_id": new_id("ret"), "reason": reason, "items": items, "amount_tetri": amount,
                    "photos": len(photos or []), "at": clock.iso()}
             self._set(order_id, returns=o.get("returns", []) + [ret])
-            o = await self._apply(self._order(order_id), await self.tpay.get_payment(o["pay_id"]))
+            o = await self._apply(self._order(order_id), d)
         return {"return_id": ret["return_id"], "status": o["status"], "refunded_tetri": amount, "total_refunded_tetri": o["returned_tetri"]}

@@ -28,7 +28,8 @@ import httpx  # noqa: E402
 from agent.app import build_service  # noqa: E402
 from agent.loop import AgentService  # noqa: E402
 from common.config import get_settings  # noqa: E402
-from common.db import DocStore  # noqa: E402
+from common.db import DocStore
+from common.service_auth import json_body, sign_headers  # noqa: E402
 
 S = get_settings()
 SCHOOL_SHOP = "extra"  # stationery comes from the marketplace (real catalog snapshot)
@@ -81,7 +82,10 @@ async def inbox(member: str) -> list[dict]:
 
 
 async def set_card(org: str, shop: str, rec: str) -> None:
-    (await http.post(f"{S.merchants_url}/demo/saved-cards", json={"merchant_id": shop, "org_id": org, "rec_id": rec})).raise_for_status()
+    """Sponsor's card on file at a shop (tPay recId); lives in the payments service only."""
+    raw = json_body({"org_id": org, "shop": shop, "ref": rec, "rail": "tbc_mock"})
+    (await http.post(f"{S.payments_url}/v1/cards", content=raw, headers={**sign_headers(S.service_shared_secret, "control", raw),
+                                                                          "content-type": "application/json"})).raise_for_status()
 
 
 # ---------------- agent driving ----------------
@@ -328,7 +332,8 @@ async def main() -> int:
     ap.add_argument("--no-reset", action="store_true")
     a = ap.parse_args()
     real = a.llm == "real"
-    for name, url in [("control", S.control_url), ("merchants", S.merchants_url), ("mock_tbc", S.tbc_base_url), ("notifier", S.notifier_url)]:
+    for name, url in [("control", S.control_url), ("merchants", S.merchants_url), ("payments", S.payments_url),
+                      ("mock_tbc", S.tbc_base_url), ("notifier", S.notifier_url)]:
         try:
             (await http.get(f"{url}/health")).raise_for_status()
         except Exception:
@@ -343,6 +348,12 @@ async def main() -> int:
             return 2
     if not a.no_reset:
         print("reset:", (await http.post(f"{S.control_url}/v1/demo/reset")).json())
+    # Headless scenes check outcomes at the bank itself, so they run on the mock tPay rail (deterministic, no human
+    # typing a card). The live demo's family org uses the real Flitt sandbox (seed: payment_rail).
+    for org in ("org_family", "org_school"):
+        raw = json_body({"rail": "tbc_mock"})
+        await http.post(f"{S.payments_url}/v1/orgs/{org}/rail", content=raw,
+                        headers={**sign_headers(S.service_shared_secret, "control", raw), "content-type": "application/json"})
     follower = asyncio.create_task(follow())
     await asyncio.sleep(0.3)
     try:

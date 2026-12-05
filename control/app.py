@@ -23,12 +23,12 @@ from common.config import get_settings
 from common.crypto import Signer
 from common.db import DocStore
 from common.money import fmt_gel
-from common.service_auth import require_service
+from common.service_auth import json_body, require_service, sign_headers
 from common.sse import sse_format
 
 from .clients import HttpMerchantClient, HttpNotifier
 from .mcp_server import build_mcp
-from .seeding import load_seed, saved_cards, seed
+from .seeding import load_seed, org_rails, saved_cards, seed
 from .service import ControlError, ControlService
 
 log = logging.getLogger("control.app")
@@ -302,12 +302,20 @@ async def reset_demo(svc: ControlService) -> dict[str, Any]:
     """Deterministic demo reset: bank, merchants, control state, seed data, saved cards."""
     s = get_settings()
     data = load_seed()
+    def signed(body: dict) -> dict:
+        raw = json_body(body)
+        return {"content": raw, "headers": {**sign_headers(s.service_shared_secret, "control", raw), "content-type": "application/json"}}
+
     async with httpx.AsyncClient(timeout=5) as c:
         await c.post(f"{s.tbc_base_url}/mock/admin/reset")
+        await c.post(f"{s.payments_url}/demo/reset")
         await c.post(f"{s.merchants_url}/demo/reset")
         registry = (await c.get(f"{s.merchants_url}/registry")).json()["merchants"]
+        for org_id, rail in org_rails(data).items():
+            await c.post(f"{s.payments_url}/v1/orgs/{org_id}/rail", **signed({"rail": rail}))
         for card in saved_cards(data):
-            await c.post(f"{s.merchants_url}/demo/saved-cards", json=card)
+            await c.post(f"{s.payments_url}/v1/cards", **signed({"org_id": card["org_id"], "shop": card["merchant_id"],
+                                                                "ref": card["rec_id"], "rail": "tbc_mock"}))
         try:
             await c.post(f"{s.notifier_url}/v1/reset")
         except Exception:

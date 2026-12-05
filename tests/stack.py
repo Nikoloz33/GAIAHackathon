@@ -1,4 +1,4 @@
-"""In-process test stack: mock bank (ASGI) + merchant services + control service, wired together
+"""In-process test stack: mock bank (ASGI) + payments service + merchant services + control service, wired together
 without network. Same code paths as production, only the transports are swapped."""
 from __future__ import annotations
 
@@ -17,7 +17,8 @@ from control.seeding import load_seed, saved_cards, seed
 from control.service import ControlService
 from merchants.catalog import SHOPS, Catalog
 from merchants.core import MerchantService
-from merchants.tpay_client import TpayClient
+from payments.rails.tbc import TbcRail
+from payments.service import PaymentsService
 from mock_tbc.app import create_app as create_bank
 
 
@@ -77,6 +78,7 @@ class Stack:
     merchants: dict[str, MerchantService]
     bank_http: httpx.AsyncClient
     notifier: RecordingNotifier
+    payments: PaymentsService
     sessions: dict[str, dict] = field(default_factory=dict)
 
     def notes(self, member_id: str, kind: str | None = None) -> list[dict]:
@@ -98,7 +100,7 @@ class Stack:
 
     async def set_card(self, org_id: str, merchant_id: str, rec_id: str) -> None:
         await self.bank_http.post("/mock/admin/cards", json={"recId": rec_id, "client_id": f"mock-{merchant_id}"})
-        self.merchants[merchant_id].save_card(org_id, rec_id, "411111******1111")
+        self.payments.save_card(org_id, merchant_id, rec_id, "411111******1111", rail="tbc_mock")
 
 
 async def build_stack(tmp: Path, firewall: Firewall | None = None, demo_veto_seconds: int | None = 1) -> Stack:
@@ -106,10 +108,13 @@ async def build_stack(tmp: Path, firewall: Firewall | None = None, demo_veto_sec
     clock.reset()
     clock.set_now(datetime.now(clock.TBILISI).replace(hour=12, minute=0))  # deterministic: outside quiet hours
     merch = InProcMerchants()
+    payments_ref: list[PaymentsService] = []
 
-    async def callback_sender(url: str, body: dict) -> None:
-        shop = url.rstrip("/").split("/")[-3]
-        await merch.services[shop].handle_callback(body)
+    async def callback_sender(url: str, body: dict) -> None:  # bank -> payments (http://payments/tbc/callback/<shop>)
+        await payments_ref[0].handle_tbc_callback(url.rstrip("/").split("/")[-1], body)
+
+    async def notify_merchant(shop: str, payment_id: str) -> None:  # payments -> merchant
+        await merch.services[shop].handle_callback({"payment_id": payment_id})
 
     bank = create_bank(api_key="k", client_secret="s", callback_delay=0, processing_delay=0, timeout_seconds=1.0,
                        callback_sender=callback_sender, public_base="http://bank")
@@ -118,18 +123,21 @@ async def build_stack(tmp: Path, firewall: Firewall | None = None, demo_veto_sec
     from control.firewall.input_scan import InputFirewall
     svc = ControlService(DocStore(tmp / "control.db"), Signer.generate("control"), merch, notifier=notifier, firewall=firewall or InputFirewall(),
                          keys_dir=tmp / "keys", demo_veto_seconds=demo_veto_seconds)
+    rail = TbcRail("http://bank", "k", "s", callback_base="http://payments/tbc/callback", return_base="http://payments/tbc/return",
+                   http=http, timeout=0.5)
+    payments = PaymentsService(DocStore(tmp / "payments.db"), {"tbc_mock": rail}, notify=notify_merchant)
+    payments_ref.append(payments)
     mstore = DocStore(tmp / "merchants.db")
     for shop in SHOPS:
-        await http.post("/mock/admin/merchants", json={"client_id": f"mock-{shop}", "callback_url": f"http://merchants/{shop}/tpay/callback",
+        await http.post("/mock/admin/merchants", json={"client_id": f"mock-{shop}", "callback_url": f"http://payments/tbc/callback/{shop}",
                                                        "save_card_enabled": True})
-        tp = TpayClient("http://bank", "k", f"mock-{shop}", "s", http=http, timeout=0.5)
-        merch.services[shop] = MerchantService(shop, Catalog.load(shop), mstore, Signer.generate(f"merchant-{shop}"), tp,
+        merch.services[shop] = MerchantService(shop, Catalog.load(shop), mstore, Signer.generate(f"merchant-{shop}"), payments,
                                                InProcControl(svc), public_base="http://merchants")
     data = load_seed()
     registry = [{"merchant_id": sh, **SHOPS[sh], "public_key": sv.signer.public_key_b64(), "mcp_url": f"inproc://{sh}"}
                 for sh, sv in merch.services.items()]
     seed(svc, data, registry)
-    st = Stack(svc, merch.services, http, notifier)
+    st = Stack(svc, merch.services, http, notifier, payments)
     for c in saved_cards(data):
         await st.set_card(c["org_id"], c["merchant_id"], c["rec_id"])
     return st

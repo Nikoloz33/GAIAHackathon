@@ -34,6 +34,17 @@ class Settings(BaseSettings):
     merchants_url: str = "http://localhost:8003"
     agent_url: str = "http://localhost:8004"
     notifier_url: str = "http://localhost:8005"
+    payments_url: str = "http://localhost:8006"
+    gateway_url: str = "http://localhost:8000"
+    # Public HTTPS base for Flitt server callbacks and return URLs (e.g. a cloudflared tunnel). Without it the
+    # payments reconciler learns results by polling Flitt /status every few seconds.
+    public_base_url: str | None = None
+
+    # Payment rails: tbc_mock (mock tPay) | flitt_sandbox (real Flitt sandbox, public test merchant only)
+    payment_rail: str = "tbc_mock"
+    flitt_enabled: bool = True
+    flitt_merchant_id: int = 1549901
+    flitt_secret: str = "test"
 
     # Mock tPay credentials (mock only)
     tpay_api_key: str = "mock-apikey-change-me"

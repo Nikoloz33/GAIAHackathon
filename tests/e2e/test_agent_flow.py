@@ -168,13 +168,13 @@ async def test_vertical_slice_auto_with_veto(tmp_path):
     rid = decision["request_id"]
     req = await st.settle(rid, {"HELD"})
     pay = (await st.bank_http.get("/mock/admin/payments")).json()
-    bank = next(p for p in (pay if isinstance(pay, list) else pay["payments"]) if p["payId"] == req["pay_id"])
+    bank = next(p for p in (pay if isinstance(pay, list) else pay["payments"]) if p["payId"] == req["bank_ref"])
     assert bank["status"] == "WaitingConfirm"  # held, not charged
 
     await st.control.close_veto_window(rid)
     req = await st.settle(rid, {"CAPTURED"})
     pay = (await st.bank_http.get("/mock/admin/payments")).json()
-    bank = next(p for p in (pay if isinstance(pay, list) else pay["payments"]) if p["payId"] == req["pay_id"])
+    bank = next(p for p in (pay if isinstance(pay, list) else pay["payments"]) if p["payId"] == req["bank_ref"])
     assert bank["status"] == "Succeeded"
 
     # spender's words were logged to Control before the model ran; every tool call is in the audit chain

@@ -20,7 +20,7 @@ from common.service_auth import json_body, require_service, sign_headers
 from .catalog import SHOPS, Catalog
 from .core import MerchantError, MerchantService
 from .mcp_server import build_mcp
-from .tpay_client import TpayClient
+from payments.client import HttpPaymentsClient
 
 log = logging.getLogger("merchants.app")
 
@@ -59,7 +59,7 @@ class HttpControlClient:
         r.raise_for_status()
 
 
-def create_app(*, store: DocStore | None = None, tpay_http: httpx.AsyncClient | None = None,
+def create_app(*, store: DocStore | None = None, payments_factory=None,
                control_factory=None, reconcile_every: float = 3.0) -> FastAPI:
     s = get_settings()
     store = store or DocStore(s.data_path / "merchants.db")
@@ -67,7 +67,7 @@ def create_app(*, store: DocStore | None = None, tpay_http: httpx.AsyncClient | 
     services: dict[str, MerchantService] = {}
     mcps = {}
     for shop in SHOPS:
-        tp = TpayClient(s.tbc_base_url, s.tpay_api_key, f"mock-{shop}", s.tpay_client_secret, http=tpay_http)
+        tp = payments_factory(shop) if payments_factory else HttpPaymentsClient(s.payments_url, s.service_shared_secret, f"merchant:{shop}")
         ctrl = control_factory(shop) if control_factory else HttpControlClient(s.control_url, s.service_shared_secret, shop)
         svc = MerchantService(shop, Catalog.load(shop), store, Signer.load_or_create(f"merchant-{shop}", s.keys_path), tp, ctrl,
                               public_base=public_base)
@@ -75,16 +75,6 @@ def create_app(*, store: DocStore | None = None, tpay_http: httpx.AsyncClient | 
         mcps[shop] = build_mcp(svc)
     mcp_apps = {shop: m.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, json_response=True)
                 for shop, m in mcps.items()}
-
-    async def register_with_mock_bank() -> None:
-        """MOCK: configure bank-side merchant settings ('dashboard'): callback URL + saveCard enablement."""
-        async with httpx.AsyncClient(timeout=3) as c:
-            for shop in SHOPS:
-                try:
-                    await c.post(f"{s.tbc_base_url}/mock/admin/merchants", json={
-                        "client_id": f"mock-{shop}", "callback_url": f"{public_base}/{shop}/tpay/callback", "save_card_enabled": True})
-                except Exception as e:
-                    log.warning("mock bank not reachable for merchant registration: %s", e)
 
     async def reconcile_loop() -> None:
         while True:
@@ -100,8 +90,6 @@ def create_app(*, store: DocStore | None = None, tpay_http: httpx.AsyncClient | 
         async with AsyncExitStack() as stack:
             for m in mcps.values():
                 await stack.enter_async_context(m.session_manager.run())
-            if s.demo_mode:
-                await register_with_mock_bank()
             task = asyncio.create_task(reconcile_loop())
             yield
             task.cancel()
@@ -135,7 +123,8 @@ def create_app(*, store: DocStore | None = None, tpay_http: httpx.AsyncClient | 
                 "merchant": {"id": shop, **SHOPS[shop], "country": "GE", "currency": "GEL"},
                 "capabilities": ["catalog.search", "checkout.create", "checkout.update", "checkout.complete", "order.get", "order.return"],
                 "transports": {"mcp": f"{public_base}/{shop}/mcp"},
-                "payment": {"handlers": ["tbc.tpay"], "requires": "payment_mandate (Control-signed, Ed25519)"},
+                "payment": {"handlers": ["tbc.tpay", "flitt"], "processor": "Mandati payments service",
+                            "requires": "payment_mandate (Control-signed, Ed25519)"},
                 "signing_key": {"alg": "Ed25519", "public_key": sv.signer.public_key_b64()}}
 
     @app.get("/{shop}/public-key")
@@ -155,18 +144,16 @@ def create_app(*, store: DocStore | None = None, tpay_http: httpx.AsyncClient | 
     async def get_order(shop: str, order_id: str):
         return svc_or_404(shop).get_order(order_id)
 
-    @app.post("/{shop}/tpay/callback")
-    async def tpay_callback(shop: str, req: Request):
+    @app.post("/{shop}/payments/callback")
+    async def payments_callback(shop: str, req: Request):
+        """Payment notification from the payments service. Not trusted: it only triggers a verified status query."""
+        await require_service(req, s.service_shared_secret, ("payments",))
         try:
             body = await req.json()
         except Exception:
             body = {}
         await svc_or_404(shop).handle_callback(body)
         return {"ok": True}
-
-    @app.get("/{shop}/return")
-    async def return_page(shop: str):
-        return {"ok": True, "message": "Payment page finished. You can close this window."}
 
     @app.post("/{shop}/internal/orders/{order_id}/capture")
     async def capture(shop: str, order_id: str, req: Request):
@@ -183,29 +170,11 @@ def create_app(*, store: DocStore | None = None, tpay_http: httpx.AsyncClient | 
         if not s.demo_mode:
             raise HTTPException(403, "demo mode disabled")
 
-    @app.post("/demo/saved-cards")
-    async def demo_saved_card(req: Request):
-        """Seed the sponsor's card on file at a merchant (normally a one-time tPay checkout with saveCard)."""
-        demo_only()
-        b = await req.json()
-        sv = svc_or_404(b["merchant_id"])
-        async with httpx.AsyncClient(timeout=3) as c:
-            await c.post(f"{s.tbc_base_url}/mock/admin/cards", json={"recId": b["rec_id"], "client_id": f"mock-{sv.shop}",
-                                                                    "cardMask": b.get("card_mask")})
-        sv.save_card(b["org_id"], b["rec_id"], b.get("card_mask", "411111******1111"))
-        return {"ok": True}
-
-    @app.delete("/demo/saved-cards/{shop}/{org_id}")
-    async def demo_remove_card(shop: str, org_id: str):
-        demo_only()
-        store.delete("saved_cards", f"{shop}:{org_id}")
-        return {"ok": True}
-
     @app.post("/demo/scenario")
     async def demo_scenario(req: Request):
         demo_only()
         b = await req.json()
-        svc_or_404(b["merchant_id"]).tpay_scenario = b.get("scenario") or None
+        svc_or_404(b["merchant_id"]).payment_scenario = b.get("scenario") or None
         return {"ok": True}
 
     @app.post("/demo/price")
@@ -224,7 +193,7 @@ def create_app(*, store: DocStore | None = None, tpay_http: httpx.AsyncClient | 
         store.clear("carts", "orders", "outbox")
         for shop, sv in services.items():
             sv.catalog = Catalog.load(shop)
-            sv.tpay_scenario = None
+            sv.payment_scenario = None
         return {"ok": True}
 
     for shop, mapp in mcp_apps.items():  # mounted last so REST routes above take precedence

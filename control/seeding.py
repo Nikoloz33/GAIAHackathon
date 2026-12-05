@@ -39,6 +39,11 @@ def seed(svc: ControlService, data: dict[str, Any], registry: list[dict[str, Any
     return summary
 
 
+def org_rails(data: dict[str, Any]) -> dict[str, str]:
+    """Payment rail per org (seed `payment_rail`); orgs without one use the payments service default."""
+    return {o["org_id"]: o["payment_rail"] for o in data["orgs"] if o.get("payment_rail")}
+
+
 def saved_cards(data: dict[str, Any]) -> list[dict[str, str]]:
     return [{"org_id": o["org_id"], "merchant_id": shop, "rec_id": rec}
             for o in data["orgs"] for shop, rec in (o.get("saved_cards") or {}).items()]

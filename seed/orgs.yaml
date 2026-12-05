@@ -27,7 +27,10 @@ orgs:
       - destination_id: dest_fam_home
         label: "დედის სახლი (საბურთალო)"
         address: "თბილისი, საბურთალო, ფიქტიური ქ. 12, ბ. 34"
-    saved_cards:           # sponsor's card on file per merchant (tPay recId)
+    # Real Flitt sandbox payments for the family: no card on file at first, so the approver pays on Flitt's test
+    # page (card 4444 5555 1111 6666); after "add test card" in Admin, small purchases charge the saved card.
+    payment_rail: flitt_sandbox
+    saved_cards:           # sponsor's card on file per merchant (tPay recId; used when the rail is tbc_mock)
       zoommer: rec_ok_fam_zoommer
       extra: rec_ok_fam_extra
       # dressup: none -> approver pays on the tPay checkout page

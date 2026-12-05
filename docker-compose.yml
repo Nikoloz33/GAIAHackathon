@@ -11,6 +11,7 @@ x-svc: &svc
     MERCHANTS_URL: http://merchants:8003
     AGENT_URL: http://agent:8004
     NOTIFIER_URL: http://notifier:8005
+    PAYMENTS_URL: http://payments:8006
     DATA_DIR: /data
     KEYS_DIR: /data/keys
   volumes: [state:/data]
@@ -23,10 +24,15 @@ services:
   notifier:
     <<: *svc
     command: uvicorn notifier.app:app --host 0.0.0.0 --port 8005
+  payments:
+    <<: *svc
+    command: uvicorn payments.app:app --host 0.0.0.0 --port 8006
+    ports: ["8006:8006"]   # Flitt return URL / callbacks (behind a tunnel for callbacks)
+    depends_on: [mock_tbc]
   merchants:
     <<: *svc
     command: uvicorn merchants.app:app --host 0.0.0.0 --port 8003
-    depends_on: [mock_tbc]
+    depends_on: [payments]
   control:
     <<: *svc
     command: uvicorn control.app:app --host 0.0.0.0 --port 8002

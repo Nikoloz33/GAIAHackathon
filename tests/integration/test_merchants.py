@@ -11,7 +11,8 @@ from common.db import DocStore
 from common.ids import new_id
 from merchants.catalog import Catalog
 from merchants.core import MerchantError, MerchantService
-from merchants.tpay_client import TpayClient
+from payments.rails.tbc import TbcRail
+from payments.service import PaymentsService
 from mock_tbc.app import create_app as create_bank
 
 
@@ -52,27 +53,33 @@ class FakeControl:
 async def world(tmp_path):
     clock.reset()
     services: dict[str, MerchantService] = {}
+    pay: list[PaymentsService] = []
 
-    async def callback_sender(url, body):
-        shop = url.rstrip("/").split("/")[-3]  # http://merchants/<shop>/tpay/callback
-        await services[shop].handle_callback(body)
+    async def callback_sender(url, body):  # bank -> payments: http://payments/tbc/callback/<shop>
+        await pay[0].handle_tbc_callback(url.rstrip("/").split("/")[-1], body)
+
+    async def notify_merchant(shop, payment_id):
+        await services[shop].handle_callback({"payment_id": payment_id})
 
     bank_app = create_bank(api_key="k", client_secret="s", callback_delay=0, processing_delay=0, timeout_seconds=1.0, callback_sender=callback_sender,
                            public_base="http://bank")
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=bank_app), base_url="http://bank")
     for cid, save in (("mock-zoommer", True), ("mock-alta", True), ("mock-dressup", False)):
-        await http.post("/mock/admin/merchants", json={"client_id": cid, "callback_url": f"http://merchants/{cid[5:]}/tpay/callback", "save_card_enabled": save})
+        await http.post("/mock/admin/merchants", json={"client_id": cid, "callback_url": f"http://payments/tbc/callback/{cid[5:]}", "save_card_enabled": save})
     control = FakeControl()
     store = DocStore(tmp_path / "m.db")
+    rail = TbcRail("http://bank", "k", "s", callback_base="http://payments/tbc/callback", return_base="http://payments/tbc/return",
+                   http=http, timeout=0.5)
+    payments = PaymentsService(DocStore(tmp_path / "p.db"), {"tbc_mock": rail}, notify=notify_merchant)
+    pay.append(payments)
     for shop in ("zoommer", "alta", "dressup"):
-        tp = TpayClient("http://bank", "k", f"mock-{shop}", "s", http=http, timeout=0.5)
-        services[shop] = MerchantService(shop, Catalog.load(shop), store, Signer.generate(f"merchant-{shop}"), tp, control,
+        services[shop] = MerchantService(shop, Catalog.load(shop), store, Signer.generate(f"merchant-{shop}"), payments, control,
                                          public_base="http://merchants")
     # sponsor's saved cards (normally done once via tPay checkout with saveCard)
     await http.post("/mock/admin/cards", json={"recId": "rec_ok_fam_z", "client_id": "mock-zoommer"})
     await http.post("/mock/admin/cards", json={"recId": "rec_nsf_fam_a", "client_id": "mock-alta"})
-    services["zoommer"].save_card("org_fam", "rec_ok_fam_z", "411111******1111")
-    services["alta"].save_card("org_fam", "rec_nsf_fam_a", "522222******2222")
+    payments.save_card("org_fam", "zoommer", "rec_ok_fam_z", "411111******1111")
+    payments.save_card("org_fam", "alta", "rec_nsf_fam_a", "522222******2222")
     yield services, control, http, bank_app
     await http.aclose()
     clock.reset()
@@ -231,17 +238,19 @@ async def test_duplicate_and_spoofed_callbacks_are_harmless(world):
     res = await z.complete_checkout(cart["cart_id"], control.issue(cart))
     o = await settle(z, res["order_id"], {"PAID"})
     n = len(control.events)
-    await z.handle_callback({"PaymentId": o["pay_id"]})
-    await z.handle_callback({"PaymentId": o["pay_id"]})
-    await z.handle_callback({"PaymentId": "tpay-forged"})
+    await z.handle_callback({"payment_id": o["pay_id"]})
+    await z.handle_callback({"payment_id": o["pay_id"]})
+    await z.handle_callback({"payment_id": "pay-forged"})
     await z.handle_callback({"garbage": True})
+    await z.payments.handle_tbc_callback("zoommer", {"PaymentId": "tpay-forged"})  # forged bank callback
+    await z.payments.handle_tbc_callback("zoommer", {"PaymentId": o["pay_id"]})
     assert len(control.events) == n
 
 
 async def test_missing_callback_recovered_by_reconcile(world):
     services, control, http, bank_app = world
     z = services["zoommer"]
-    z.tpay_scenario = "no_callback"
+    z.payment_scenario = "no_callback"
     cart = z.create_checkout([{"product_id": "zm-kettle-01", "qty": 1}], "dest_fam_home")
     res = await z.complete_checkout(cart["cart_id"], control.issue(cart, capture_mode="deferred"))
     await asyncio.sleep(0.05)
@@ -253,7 +262,7 @@ async def test_missing_callback_recovered_by_reconcile(world):
 async def test_timeout_then_retry_creates_one_bank_payment(world):
     services, control, http, _ = world
     z = services["zoommer"]
-    z.tpay_scenario = "timeout"
+    z.payment_scenario = "timeout"
     cart = z.create_checkout([{"product_id": "zm-kettle-01", "qty": 1}], "dest_fam_home")
     res = await z.complete_checkout(cart["cart_id"], control.issue(cart))
     await settle(z, res["order_id"], {"PAID"})

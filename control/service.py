@@ -577,7 +577,7 @@ class ControlService:
             return {"ok": False, "error": "unknown request"}
         actor = f"merchant:{ev['merchant_id']}"
         kind, st = ev["event"], req["state"]
-        extra = {"order_id": ev.get("order_id"), "pay_id": ev.get("pay_id")}
+        extra = {"order_id": ev.get("order_id"), "pay_id": ev.get("pay_id"), "bank_ref": ev.get("bank_ref"), "rail": ev.get("rail")}
         if kind == "HELD" and st in ("EXECUTING", "AWAITING_PAYER"):
             if req.get("capture_mode") == "deferred":
                 extra["veto_deadline"] = clock.iso(clock.now() + timedelta(seconds=req.get("veto_window_seconds", 0)))
