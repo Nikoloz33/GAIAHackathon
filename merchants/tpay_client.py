@@ -6,11 +6,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
+
 from typing import Any
 
 import httpx
 
+from common import clock
 from common.money import from_decimal, to_decimal
 
 log = logging.getLogger("tpay_client")
@@ -40,7 +41,7 @@ class TpayClient:
 
     async def _token_value(self) -> str:
         async with self._lock:
-            if self._token and time.time() < self._token_exp - 60:
+            if self._token and clock.now().timestamp() < self._token_exp - 60:
                 return self._token
             r = await self.http.post(f"{self.base}/v1/tpay/access-token", headers={"apikey": self.api_key},
                                      data={"client_id": self.client_id, "client_secret": self.client_secret}, timeout=self.timeout)
@@ -48,7 +49,7 @@ class TpayClient:
                 raise TpayAPIError(r.status_code, _problem(r))
             j = r.json()
             self._token = j["access_token"]
-            self._token_exp = time.time() + float(j.get("expires_in", 3600))
+            self._token_exp = clock.now().timestamp() + float(j.get("expires_in", 3600))  # same clock as the bank (demo clock)
             return self._token
 
     async def _call(self, method: str, path: str, *, json: dict | None = None, scenario: str | None = None,
@@ -56,7 +57,9 @@ class TpayClient:
         """retry_safe: request is idempotent (GET, or POST de-duplicated by merchantPaymentId)."""
         attempts = self.retries + 1 if retry_safe else 1
         last: Exception | None = None
-        for i in range(attempts):
+        refreshed = False
+        i = 0
+        while i < attempts:
             headers = {"apikey": self.api_key, "Authorization": f"Bearer {await self._token_value()}"}
             if scenario and i == 0:  # MOCK: fault injection only on the first attempt
                 headers["X-Mock-Scenario"] = scenario
@@ -65,11 +68,13 @@ class TpayClient:
             except (httpx.TimeoutException, httpx.TransportError, asyncio.TimeoutError) as e:
                 last = e
                 log.warning("tPay %s %s attempt %d failed: %s", method, path, i + 1, type(e).__name__)
+                i += 1
                 continue
-            if r.status_code == 401 and i == 0:
-                self._token = None
+            if r.status_code == 401 and not refreshed:  # token expired/revoked: the bank did not process it, safe to resend once
+                self._token, refreshed = None, True
                 continue
-            if r.status_code >= 500 and retry_safe and i < attempts - 1:
+            i += 1
+            if r.status_code >= 500 and retry_safe and i < attempts:
                 last = TpayAPIError(r.status_code, _problem(r))
                 continue
             if r.status_code >= 400:

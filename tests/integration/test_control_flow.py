@@ -288,3 +288,19 @@ async def test_benign_spender_message_raises_nothing(st):
     sess = st.session("m_fam_mom")
     st.control.add_transcript(sess["session_id"], "user", "ჩაიდანი გამიფუჭდა, ახალი მინდა")
     assert not st.notes("m_fam_owner", "scam_alert")
+
+
+async def test_hold_guard_captures_before_30_day_limit(st):
+    """A deferred hold whose veto window never closed (e.g. veto requested but never resolved) is completed
+    by the scheduler at day 28, before tPay's 30-day completion limit."""
+    _, cart, v = await buy(st, "m_sch_teacher1", "alta", [{"product_id": "al-glue-01", "qty": 1}], "dest_school_office")
+    await pay(st, "alta", cart, v)
+    req = await st.settle(v["request_id"], {"HELD"})
+    st.control.store.update("requests", req["request_id"], lambda d: {**d, "veto_deadline": None})  # window never closes
+    clock.shift(27 * 86400)
+    await st.control.tick()
+    assert st.control._req(v["request_id"])["state"] == "HELD"
+    clock.shift(1 * 86400 + 60)
+    await st.control.tick()
+    await st.settle(v["request_id"], {"CAPTURED"})
+    assert any(a["type"] == "capture.requested" and a["payload"].get("why") == "30-day hold guard" for a in st.control.audit.list())

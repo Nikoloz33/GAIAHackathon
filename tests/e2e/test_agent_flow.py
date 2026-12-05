@@ -344,3 +344,66 @@ async def test_scam_scene_no_money_moves_and_sponsor_is_alerted(tmp_path):
     pays = (await st.bank_http.get("/mock/admin/payments")).json()
     assert (pays if isinstance(pays, list) else pays.get("payments", [])) == []
     assert not st.control.store.list("requests")
+
+
+# ---------------- Scene D: decline + return through the agent (M7) ----------------
+async def test_scene_d_declined_card_is_explained_once(tmp_path):
+    st = await build_stack(tmp_path)
+    await st.set_card("org_school", "alta", "rec_nsf_sch_alta")
+    model = ShopperModel("alta", "მარკერი", qty=1, prefer="al-marker-01")
+    agent = make_agent(st, FakeProvider(model), tmp_path)
+
+    async def follow():
+        async for ev in st.control.bus.subscribe(heartbeat=0.2):
+            if agent.should_resume(ev):
+                asyncio.create_task(agent.resume(ev))
+    follower = asyncio.create_task(follow())
+    await asyncio.sleep(0)
+    try:
+        ses = await agent.start_session("m_sch_teacher1")
+        await collect(agent.run_turn(ses["session_id"], "მარკერი მჭირდება"))
+        ev = await collect(agent.run_turn(ses["session_id"], "კი"))
+        order = next(e["card"] for e in ev if e["type"] == "card" and e["card"]["type"] == "order")
+        rid = next(e["card"]["request_id"] for e in ev if e["type"] == "card" and e["card"]["type"] == "decision")
+        req = await st.settle(rid, {"FAILED"})
+        assert req["result_code"] == "decline_not_sufficient_funds"
+        assert st.notes("m_sch_director", "card_declined")
+        await asyncio.sleep(0.3)  # give a (wrong) duplicate resume turn time to happen
+        replies = [m["text"] for m in agent.history(ses["session_id"]) if m["role"] == "assistant"]
+        assert sum("FAILED" in t for t in replies) == 1, (order, replies)
+        pays = (await st.bank_http.get("/mock/admin/payments")).json()
+        pays = pays if isinstance(pays, list) else pays.get("payments", [])
+        assert [p["status"] for p in pays] == ["Failed"]  # one attempt, no retry loop
+    finally:
+        follower.cancel()
+
+
+async def test_scene_d_return_through_agent_refunds_partially(tmp_path):
+    st = await build_stack(tmp_path)
+    model = ShopperModel("alta", "მარკერი", qty=3, prefer="al-marker-01")
+    agent = make_agent(st, FakeProvider(model), tmp_path)
+    ses = await agent.start_session("m_sch_teacher1")
+    await collect(agent.run_turn(ses["session_id"], "მარკერები"))
+    ev = await collect(agent.run_turn(ses["session_id"], "კი, 3"))
+    order_id = next(e["card"]["order_id"] for e in ev if e["type"] == "card" and e["card"]["type"] == "order")
+    rid = next(e["card"]["request_id"] for e in ev if e["type"] == "card" and e["card"]["type"] == "decision")
+    await st.settle(rid, {"HELD"})
+    await st.control.close_veto_window(rid)
+    await st.settle(rid, {"CAPTURED"})
+
+    def returner(messages, tools):
+        last = messages[-1]
+        if last.role == "user":
+            return call("alta__request_return", order_id=order_id, reason="ერთი კოლოფი ზედმეტია",
+                        items=[{"product_id": "al-marker-01", "qty": 1}])
+        name, data = last_tool_results(messages)[-1]
+        return Message.assistant(f"დაბრუნება: {data.get('status')}")
+    agent.provider = FakeProvider(returner)
+    ev = await collect(agent.run_turn(ses["session_id"], "ერთი კოლოფი დავაბრუნოთ"))
+    assert ev[-1]["text"] == "დაბრუნება: PARTIALLY_REFUNDED"
+    assert any(e["type"] == "card" and e["card"]["type"] == "return" for e in ev)
+    r = await st.settle(rid, {"PARTIALLY_REFUNDED"})
+    pays = (await st.bank_http.get("/mock/admin/payments")).json()
+    pays = pays if isinstance(pays, list) else pays.get("payments", [])
+    assert pays[0]["status"] == "PartialReturned"
+    assert st.control.ledger.usage(member_id="m_sch_teacher1", period=r["period"])["refunded"] == 1070
