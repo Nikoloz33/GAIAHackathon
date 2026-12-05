@@ -15,7 +15,8 @@ def get_provider(settings: Settings | None = None) -> LLMProvider:
             raise ValueError("LLM_PROVIDER=openai but OPENAI_API_KEY is not set in .env")
         from .providers.openai_provider import OpenAIProvider
 
-        return OpenAIProvider(s.llm_model, api_key=s.openai_api_key, base_url=s.llm_base_url, **common)
+        return OpenAIProvider(s.llm_model, api_key=s.openai_api_key, base_url=s.llm_base_url,
+                              reasoning_effort=s.llm_reasoning_effort, api=s.llm_api, **common)
     if name == "anthropic":
         if not s.anthropic_api_key:
             raise ValueError("LLM_PROVIDER=anthropic but ANTHROPIC_API_KEY is not set in .env")

@@ -148,3 +148,116 @@ def test_no_provider_sdk_imports_outside_llm_providers():
             if s.startswith(("import openai", "from openai", "import anthropic", "from anthropic")):
                 offenders.append(rel)
     assert offenders == []
+
+
+
+# ---------------- OpenAI: Chat Completions <-> Responses API ----------------
+class _FakeEndpoint:
+    """Stands in for client.chat.completions / client.responses: rejects what the real API rejects."""
+
+    def __init__(self, log, name, reject):
+        self.log, self.name, self.reject = log, name, reject
+
+    async def create(self, **kw):
+        import httpx
+        import openai
+        self.log.append((self.name, dict(kw)))
+        msg = self.reject(self.name, kw)
+        if msg:
+            req = httpx.Request("POST", "https://api.openai.com/v1/x")
+            raise openai.BadRequestError(msg, response=httpx.Response(400, request=req), body=None)
+        return self.name
+
+
+def _provider_with(reject, **kw):
+    from types import SimpleNamespace
+    from llm.providers.openai_provider import OpenAIProvider
+    p = OpenAIProvider("gpt-x", api_key="test-key", **kw)
+    log: list = []
+    p.client = SimpleNamespace(chat=SimpleNamespace(completions=_FakeEndpoint(log, "chat", reject)),
+                               responses=_FakeEndpoint(log, "responses", reject))
+    return p, log
+
+
+TOOL = ToolSpec(name="search", description="s", parameters={"type": "object", "properties": {}})
+TOOLS_ON_CHAT_400 = ("Error code: 400 - Function tools with reasoning_effort are not supported for gpt-x in "
+                     "/v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.")
+
+
+def _chat_refuses_tools(api, kw):
+    return TOOLS_ON_CHAT_400 if api == "chat" and kw.get("tools") else None
+
+
+async def test_openai_auto_switches_to_responses_api_when_chat_refuses_tools_and_remembers():
+    p, log = _provider_with(_chat_refuses_tools, reasoning_effort="low")
+    assert await p._request([Message.user("hi")], [TOOL], "be kind", None, None, stream=False) == "responses"
+    assert [a for a, _ in log] == ["chat", "responses"]
+    kw = log[-1][1]
+    assert kw["instructions"] == "be kind" and kw["store"] is False and kw["reasoning"] == {"effort": "low"}
+    assert kw["tools"][0]["name"] == "search" and "function" not in kw["tools"][0]  # flat tool shape
+    await p._request([Message.user("again")], [TOOL], None, None, None, stream=True)
+    assert [a for a, _ in log] == ["chat", "responses", "responses"] and log[-1][1]["stream"] is True
+
+
+async def test_openai_pinned_chat_does_not_switch_and_unrelated_400_is_llm_error():
+    from llm.types import LLMError
+    p, log = _provider_with(_chat_refuses_tools, api="chat")
+    with pytest.raises(LLMError):
+        await p._request([Message.user("hi")], [TOOL], None, None, None, stream=False)
+    assert [a for a, _ in log] == ["chat"]
+    p, log = _provider_with(lambda api, kw: "Error code: 400 - Invalid 'messages'")
+    with pytest.raises(LLMError):
+        await p._request([Message.user("hi")], [TOOL], None, None, None, stream=False)
+    assert [a for a, _ in log] == ["chat"]
+
+
+async def test_openai_temperature_drop_is_remembered():
+    p, log = _provider_with(lambda api, kw: "Unsupported parameter: 'temperature'" if "temperature" in kw else None,
+                            api="responses")
+    await p._request([Message.user("hi")], None, None, None, None, stream=False)
+    await p._request([Message.user("again")], None, None, None, None, stream=False)
+    assert len(log) == 3 and "temperature" not in log[-1][1]
+
+
+def test_responses_input_round_trips_a_tool_conversation():
+    from llm.providers.openai_provider import to_responses_input
+    msgs = [Message.user("ჩაიდანი მინდა"),
+            Message.assistant("ვეძებ", tool_calls=[ToolCallPart(id="call_1", name="search", arguments={"q": "ჩაიდანი"})]),
+            Message.tool_result("call_1", "[]"), Message.tool_result("call_2", "boom", is_error=True)]
+    assert to_responses_input(msgs) == [
+        {"role": "user", "content": "ჩაიდანი მინდა"},
+        {"role": "assistant", "content": "ვეძებ"},
+        {"type": "function_call", "call_id": "call_1", "name": "search", "arguments": '{"q": "ჩაიდანი"}'},
+        {"type": "function_call_output", "call_id": "call_1", "output": "[]"},
+        {"type": "function_call_output", "call_id": "call_2", "output": "ERROR: boom"},
+    ]
+
+
+def test_responses_stream_assembly_text_and_tool_calls():
+    from types import SimpleNamespace as N
+    from llm.providers.openai_provider import ResponsesStreamAssembler
+    fc = N(type="function_call", call_id="call_9", name="zoommer__search_products", arguments="")
+    events = [
+        N(type="response.output_text.delta", delta="ვეძებ "),
+        N(type="response.output_item.added", output_index=1, item=fc),
+        N(type="response.function_call_arguments.delta", output_index=1, item_id="fc_1", delta='{"query":'),
+        N(type="response.function_call_arguments.delta", output_index=1, item_id="fc_1", delta='"ჩაიდანი"}'),
+        N(type="response.output_item.done", output_index=1, item=N(**{**vars(fc), "arguments": '{"query":"ჩაიდანი"}'})),
+        N(type="response.completed", response=N(status="completed", incomplete_details=None,
+                                                usage=N(input_tokens=11, output_tokens=7))),
+    ]
+    asm = ResponsesStreamAssembler()
+    out = [e for ev in events for e in asm.feed(ev)] + list(asm.finish())
+    assert [e.type for e in out] == ["text_delta", "tool_call_started", "tool_call_args_delta", "tool_call_args_delta",
+                                     "tool_call_done", "completed"]
+    done = out[-1].response
+    assert done.stop_reason == "tool_calls" and done.usage.output_tokens == 7
+    assert done.message.tool_calls[0].id == "call_9" and done.message.tool_calls[0].arguments == {"query": "ჩაიდანი"}
+
+
+def test_responses_stream_failure_raises_llm_error():
+    from types import SimpleNamespace as N
+    from llm.providers.openai_provider import ResponsesStreamAssembler
+    from llm.types import LLMError
+    with pytest.raises(LLMError, match="overloaded"):
+        list(ResponsesStreamAssembler().feed(N(type="response.failed", response=N(error=N(message="overloaded")))))

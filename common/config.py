@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     llm_base_url: str | None = None
     llm_temperature: float = 0.3
     llm_max_tokens: int = 1500
+    llm_api: str = "auto"  # OpenAI: auto | chat | responses
+    llm_reasoning_effort: str | None = None  # OpenAI reasoning models: none|low|medium|high; empty = model default
     openai_api_key: str | None = None
     anthropic_api_key: str | None = None
 
@@ -41,6 +43,9 @@ class Settings(BaseSettings):
     service_shared_secret: str = "dev-only-shared-secret"
     keys_dir: str = ".keys"
     data_dir: str = "data"
+    # Catalog snapshots (shops.json + <shop>/catalog.json) and demo seed. Tests point these at tests/fixtures.
+    catalog_dir: str = "merchants/catalogs"
+    seed_file: str = "seed/orgs.yaml"
 
     demo_mode: bool = True
     demo_veto_window_seconds: int | None = 90
@@ -56,6 +61,16 @@ class Settings(BaseSettings):
     @property
     def data_path(self) -> Path:
         p = Path(self.data_dir)
+        return p if p.is_absolute() else ROOT / p
+
+    @property
+    def catalog_path(self) -> Path:
+        p = Path(self.catalog_dir)
+        return p if p.is_absolute() else ROOT / p
+
+    @property
+    def seed_path(self) -> Path:
+        p = Path(self.seed_file)
         return p if p.is_absolute() else ROOT / p
 
 
