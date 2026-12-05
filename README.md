@@ -53,22 +53,22 @@ reasoning. Giorgi approves. The agent resumes on its own, the tPay hold is **ver
 | **C. School** | A teacher orders 37 ₾ of markers: approved automatically, but held (not charged) until the director's veto window closes, then captured. Then a 450 ₾ projector: over her limits, so it needs the director **and** the accountant. One approves, one rejects, and the agent explains and offers an alternative. | Same platform, different organisation: auto-with-veto, quorum of 2 |
 | **D. Failure + refund** | The school's card at a shop is set to "insufficient funds": one attempt, declined, the director is asked to update the card, no retry loop. Then the teacher returns one box of markers: tPay `/cancel` → `PartialReturned`, and the ledger is updated. | Declines, callbacks, refunds |
 
-The UI is a split screen: spender chat, the approver's phone and the live audit chain. A sponsor page shows
-budgets, rules, purchases and a ledger CSV.
+The UI (ported from the Ojakhi build) is served by the gateway on one origin: `/app` for the spender (chat,
+voice, product photos), `/admin` for owners and approvers (requests, approve or suggest an alternative, editable
+rules, standing list, pause), `/console` for the hash-chained audit log, and `/lab` for the demo control panel.
 
 ## Setup and run
 
-Requirements: Python 3.11+ with [uv](https://docs.astral.sh/uv/), and Node 20+.
+Requirements: Python 3.11+ with [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync                          # Python dependencies
-cd ui && npm ci && cd ..         # UI dependencies
 cp .env.example .env             # then set OPENAI_API_KEY and LLM_MODEL (see below)
 
-uv run python -m scripts.dev up  # starts all services, seeds both demo organisations, starts the UI
-# open http://localhost:5173
+uv run python -m scripts.dev up  # starts all services, seeds both demo organisations
+# open http://localhost:8000
 
-uv run python -m scripts.dev reset   # deterministic reset between demo runs (also a button in the UI)
+uv run python -m scripts.dev reset   # deterministic reset between demo runs (also a button on /lab)
 uv run python -m scripts.dev down    # stop everything
 ```
 
@@ -98,7 +98,7 @@ Without a key, the agent service still starts, replies with a polite Georgian er
 | merchants | 8003 | MCP at `/{zoommer,alta,dressup}/mcp`, `/{shop}/.well-known/ucp` |
 | agent | 8004 | `/v1/chat/sessions/...` (SSE), dev chat page at `/chat` |
 | notifier (mock) | 8005 | inbox and SSE stream per member |
-| UI | 5173 | `/`, `/spender`, `/phone`, `/sponsor` |
+| gateway (UI) | 8000 | `/app`, `/admin`, `/console`, `/lab`, `/enter/{user,admin}` |
 
 ## Architecture
 
@@ -136,7 +136,7 @@ Four rules shape the design:
 | `notifier/` | Mock SMS/Telegram inbox per member |
 | `llm/` | Provider-agnostic adapter layer: OpenAI, Anthropic (stub), fake |
 | `common/` | Config, canonical JSON and signatures, money in tetri, masking, demo clock, service auth |
-| `ui/` | React + Vite + TypeScript, Georgian-first |
+| `gateway/` | Browser origin: Georgian pages (User, Admin, console, lab), signed-cookie sessions + CSRF, adapters onto the services |
 | `seed/orgs.yaml` | The two demo organisations. Personas exist only here, never in code |
 | `scripts/` | `dev` runner, `demo_flow` (scenes A–D), `redteam_report` |
 

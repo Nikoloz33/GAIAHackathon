@@ -148,7 +148,7 @@ def create_app(svc: AgentService | None = None, follow: bool = True, voice: Voic
 
     @app.get("/chat")
     async def dev_chat():
-        """Minimal dev chat page (the demo UI lives in /ui)."""
+        """Minimal dev chat page (the demo UI is the gateway on :8000)."""
         return FileResponse(Path(__file__).parent / "static" / "chat.html")
 
     @app.get("/health")

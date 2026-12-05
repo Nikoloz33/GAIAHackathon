@@ -1,7 +1,6 @@
 """One-command local run (cross-platform, no Docker needed).
 
-    uv run python -m scripts.dev up            # all services + demo seed (+ UI if built/installed)
-    uv run python -m scripts.dev up --no-ui
+    uv run python -m scripts.dev up            # all services + demo seed; open http://localhost:8000
     uv run python -m scripts.dev down          # stop processes started by `up`
     uv run python -m scripts.dev reset         # reseed demo data on a running stack
 """
@@ -10,7 +9,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -50,7 +48,7 @@ def _wait(port: int, timeout: float = 30) -> bool:
     return False
 
 
-def up(no_ui: bool, only: list[str] | None) -> None:
+def up(only: list[str] | None) -> None:
     LOGS.mkdir(exist_ok=True)
     PIDS.parent.mkdir(exist_ok=True)
     pids: dict[str, int] = {}
@@ -73,11 +71,6 @@ def up(no_ui: bool, only: list[str] | None) -> None:
         print(f"  {'+' if ok else '!'} {name:<10} http://localhost:{port}  (log: logs/{name}.log)")
         if not ok:
             print(f"    {name} failed to start; see logs/{name}.log")
-    if not no_ui and (ROOT / "ui" / "package.json").exists() and shutil.which("npm"):
-        log = open(LOGS / "ui.log", "w", encoding="utf-8")
-        p = subprocess.Popen("npm run dev -- --port 5173", cwd=ROOT / "ui", shell=True, stdout=log, stderr=subprocess.STDOUT)
-        pids["ui"] = p.pid
-        print("  + ui         http://localhost:5173  (log: logs/ui.log)")
     PIDS.write_text(json.dumps(pids))
     if _alive(8002):
         reset()
@@ -112,11 +105,11 @@ def down() -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["up", "down", "reset"])
-    ap.add_argument("--no-ui", action="store_true")
+    ap.add_argument("--no-ui", action="store_true", help=argparse.SUPPRESS)  # kept for old commands; the UI is the gateway now
     ap.add_argument("--only", help="comma-separated services")
     a = ap.parse_args()
     if a.cmd == "up":
-        up(a.no_ui, a.only.split(",") if a.only else None)
+        up(a.only.split(",") if a.only else None)
     elif a.cmd == "down":
         down()
     else:

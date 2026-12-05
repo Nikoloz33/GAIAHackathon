@@ -1,9 +1,8 @@
-# Thin wrappers; every target is a plain uv/npm command you can run without make (e.g. on Windows).
-.PHONY: install demo up down reset test redteam flow flow-real ui compose
+# Thin wrappers; every target is a plain uv command you can run without make (e.g. on Windows).
+.PHONY: install demo up down reset test redteam flow flow-real compose
 
 install:
 	uv sync
-	cd ui && npm ci
 
 demo: up flow          ## start everything, seed, and run scenes A-D headless
 
@@ -27,9 +26,6 @@ flow:
 
 flow-real:
 	uv run python -m scripts.demo_flow --llm real
-
-ui:
-	cd ui && npm run build
 
 compose:
 	docker compose up --build

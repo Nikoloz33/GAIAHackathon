@@ -1,4 +1,4 @@
-# docker compose up  ->  UI on http://localhost:5173 (demo data is seeded by the `seed` job).
+# docker compose up  ->  open http://localhost:8000 (gateway: /app, /admin, /lab; demo data is seeded by the `seed` job).
 # Secrets come from .env (copy .env.example). Untested in the build environment (no Docker there);
 # the tested path is `uv run python -m scripts.dev up`.
 x-svc: &svc
@@ -12,6 +12,7 @@ x-svc: &svc
     AGENT_URL: http://agent:8004
     NOTIFIER_URL: http://notifier:8005
     PAYMENTS_URL: http://payments:8006
+    GATEWAY_URL: http://localhost:8000
     DATA_DIR: /data
     KEYS_DIR: /data/keys
   volumes: [state:/data]
@@ -46,15 +47,11 @@ services:
     restart: on-failure
     command: python -c "import httpx,time; time.sleep(3); r=httpx.post('http://control:8002/v1/demo/reset',timeout=30); r.raise_for_status(); print(r.json())"
     depends_on: [control, agent]
-  ui:
-    image: node:22-slim
-    working_dir: /ui
-    command: sh -c "npm ci && npx vite --host 0.0.0.0 --port 5173"
-    environment: *urls
-    volumes: ["./ui:/ui", "ui_modules:/ui/node_modules"]
-    ports: ["5173:5173"]
-    depends_on: [agent]
+  gateway:
+    <<: *svc
+    command: uvicorn gateway.app:app --host 0.0.0.0 --port 8000
+    ports: ["8000:8000"]   # the only origin the browser needs
+    depends_on: [agent, control]
 
 volumes:
   state:
-  ui_modules:

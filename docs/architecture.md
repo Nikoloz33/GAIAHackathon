@@ -47,8 +47,9 @@ flowchart TB
 Notes on the arrows:
 - The agent never talks to tPay and holds no payment credentials. Its control session token is injected by
   the agent host as an MCP header; the model never sees it.
-- The browser talks only to our own backends (via the Vite proxy). The one bank page it shows is the mock
-  checkout page inside the approver phone, for shops where no card is saved yet.
+- The browser talks only to the gateway (:8000), which strips internal headers and takes identity only from
+  its signed session cookie. The one bank page it shows is the Flitt sandbox (or mock tPay) checkout page,
+  opened by the approver for shops where no card is saved yet.
 
 ## The money path (Scene A: approval needed)
 

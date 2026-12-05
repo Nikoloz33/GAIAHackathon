@@ -6,7 +6,7 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-PRODUCT_NAME = "Mandati"  # rename here (+ UI strings in ui/src/i18n)
+PRODUCT_NAME = "Mandati"  # rename here (+ page titles in gateway/pages)
 PRODUCT_NAME_KA = "მანდატი"
 
 ROOT = Path(__file__).resolve().parent.parent
