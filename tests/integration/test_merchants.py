@@ -26,7 +26,7 @@ class FakeControl:
         mid = new_id("pm")
         payload = {"mandate_id": mid, "type": "payment_mandate", "request_id": new_id("pr"), "org_id": org_id,
                    "merchant_id": cart["merchant_id"], "cart_id": cart["cart_id"], "cart_hash": cart["hash"],
-                   "amount": {"value": cart["total"], "currency": "GEL"}, "destination_ref": cart["destination_ref"],
+                   "amount_tetri": cart["total"], "currency": "GEL", "destination_ref": cart["destination_ref"],
                    "capture_mode": capture_mode, "expires_at": clock.iso(clock.now() + timedelta(seconds=expires_in))}
         payload.update(override)
         self.mandates[mid] = {"payload": payload, "signature": self.signer.sign(payload)}
@@ -173,7 +173,8 @@ async def test_deferred_void_releases_hold(world):
 
 
 @pytest.mark.parametrize("tamper", [
-    {"cart_hash": "deadbeef"}, {"merchant_id": "alta"}, {"amount": {"value": 1, "currency": "GEL"}}, {"cart_id": "cart_other"},
+    {"cart_hash": "deadbeef"}, {"merchant_id": "alta"}, {"amount_tetri": 1}, {"currency": "USD"}, {"cart_id": "cart_other"},
+    {"destination_ref": "dest_other"},
 ])
 async def test_mandate_must_match_cart(world, tamper):
     services, control, *_ = world
@@ -188,7 +189,7 @@ async def test_mandate_bad_signature_expired_and_replay(world):
     z = services["zoommer"]
     cart = z.create_checkout([{"product_id": "zm-kettle-01", "qty": 1}], "dest_fam_home")
     mid = control.issue(cart)
-    control.mandates[mid]["payload"]["amount"] = {"value": cart["total"], "currency": "GEL", "x": 1}  # breaks signature
+    control.mandates[mid]["payload"]["nonce"] = "tampered"  # breaks signature
     with pytest.raises(MerchantError, match="signature"):
         await z.complete_checkout(cart["cart_id"], mid)
     with pytest.raises(MerchantError, match="expired"):

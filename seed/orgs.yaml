@@ -1,0 +1,100 @@
+# Demo seed data. Personas exist ONLY here (generic domain model in code).
+# Amounts in tetri (100 tetri = 1 GEL). Addresses are fictional.
+
+orgs:
+  - org_id: org_family
+    name: "ბერიძეების ოჯახი"
+    name_en: "Beridze family"
+    kind: family
+    merchants: [zoommer, alta, dressup]
+    members:
+      - member_id: m_fam_owner
+        display_name: "გიორგი"
+        roles: [owner, approver]
+        profile: {language: ka, tone: concise}
+        note: "Adult child, sponsor & approver (works in Berlin)"
+      - member_id: m_fam_mom
+        display_name: "ლამარა"
+        roles: [spender]
+        profile: {language: ka, tone: simple}
+        note: "Mother, 71, Tbilisi"
+    destinations:
+      - destination_id: dest_fam_home
+        label: "დედის სახლი (საბურთალო)"
+        address: "თბილისი, საბურთალო, ფიქტიური ქ. 12, ბ. 34"
+    saved_cards:           # sponsor's card on file per merchant (tPay recId)
+      zoommer: rec_ok_fam_zoommer
+      alta: rec_ok_fam_alta
+      # dressup: none -> approver pays on the tPay checkout page
+    policies:
+      - policy_id: pol_family_household
+        name: "დედის საყიდლები"
+        description_ka: "დედას შეუძლია იყიდოს საოჯახო ნივთები თვეში 300 ლარამდე; 40 ლარზე მეტი — ჩემი დადასტურებით."
+        applies_to: {roles: [spender]}
+        budget: {amount: 30000, currency: GEL, period: month}
+        per_item_max: 30000
+        on_limit_exceeded: DENY
+        categories:
+          allow: [kitchen_appliances, home_appliances, home_goods, personal_care, clothing, footwear]
+          deny: [gift_cards, alcohol, tobacco, medicines]
+        merchants: {allow: [zoommer, alta, dressup]}
+        destinations: [dest_fam_home]
+        approval_rules:
+          - {if: "total <= 4000", then: AUTO_WITH_VETO, veto_window_minutes: 120}
+          - {if: "total > 4000", then: APPROVE, approvers: ["role:approver"], quorum: 1, timeout_minutes: 120}
+        velocity: {max_orders_per_day: 3}
+        quiet_hours: {from: "23:00", to: "07:00", action: QUEUE}
+        spender_profile: {language: ka, tone: simple, voice: false}
+
+  - org_id: org_school
+    name: "საჯარო სკოლა #51"
+    name_en: "Public School #51"
+    kind: school
+    merchants: [zoommer, alta]
+    pool_budget: 300000
+    members:
+      - member_id: m_sch_director
+        display_name: "თამარ (დირექტორი)"
+        roles: [owner, approver]
+        profile: {language: ka, tone: concise}
+      - member_id: m_sch_accountant
+        display_name: "დავით (ბუღალტერი)"
+        roles: [approver]
+        profile: {language: ka, tone: concise}
+      - member_id: m_sch_teacher1
+        display_name: "ნინო (მასწავლებელი)"
+        roles: [spender]
+        profile: {language: ka, tone: concise}
+      - member_id: m_sch_teacher2
+        display_name: "ლევან (მასწავლებელი)"
+        roles: [spender]
+        profile: {language: ka, tone: concise}
+    destinations:
+      - destination_id: dest_school_office
+        label: "სკოლა #51 — კანცელარია"
+        address: "თბილისი, ფიქტიური გამზ. 51"
+    saved_cards:
+      zoommer: rec_ok_sch_zoommer
+      alta: rec_ok_sch_alta
+    policies:
+      - policy_id: pol_teacher_default
+        name: "მასწავლებლის საკლასო ბიუჯეტი"
+        description_ka: "მასწავლებლებს თვეში 200 ლარი საკლასო ნივთებზე; 300 ლარზე მეტი — დირექტორი და ბუღალტერი."
+        applies_to: {roles: [spender]}
+        budget: {amount: 20000, currency: GEL, period: month}
+        per_item_max: 8000
+        on_limit_exceeded: ESCALATE
+        categories:
+          allow: [stationery, books, lab_supplies, office_supplies, classroom_equipment]
+          deny: [gift_cards, alcohol, tobacco, medicines]
+        merchants: {allow: [zoommer, alta]}
+        destinations: [dest_school_office]
+        approval_rules:
+          - {if: "total <= 4000", then: AUTO_WITH_VETO, veto_window_minutes: 120}
+          - {if: "total <= 30000", then: APPROVE, approvers: ["role:approver"], quorum: 1}
+          - {if: "total > 30000", then: APPROVE, approvers: [m_sch_director, m_sch_accountant], quorum: 2}
+        velocity: {max_orders_per_day: 3}
+        quiet_hours: {from: "23:00", to: "07:00", action: QUEUE}
+        spender_profile: {language: ka, tone: concise, voice: false}
+        requires_invoice: true
+        expires_at: "2027-06-30T23:59:59+04:00"

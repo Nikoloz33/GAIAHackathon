@@ -21,6 +21,12 @@ def shift(seconds: float) -> None:
     _offset += timedelta(seconds=seconds)
 
 
+def set_now(dt: datetime) -> None:
+    """Move the shared clock so that now() == dt (tests / demo rehearsals). Time keeps flowing."""
+    global _offset
+    _offset = dt - datetime.now(timezone.utc)
+
+
 def reset() -> None:
     global _offset
     _offset = timedelta(0)

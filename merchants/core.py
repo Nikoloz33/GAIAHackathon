@@ -24,7 +24,7 @@ from .tpay_client import TpayAPIError, TpayClient, tetri
 
 log = logging.getLogger("merchants")
 DEST_RE = re.compile(r"^dest_[a-z0-9_]{2,40}$")
-CART_TTL = timedelta(minutes=15)
+CART_TTL = timedelta(hours=24)  # long enough to outlive an approval round; stock is re-checked at payment
 MAX_QTY = 10
 OPEN_PAYMENT = ("PAYMENT_PENDING", "AWAITING_PAYER")
 
@@ -163,7 +163,7 @@ class MerchantService:
             "merchant": payload.get("merchant_id") == self.shop,
             "cart": payload.get("cart_id") == cart_id,
             "cart hash": payload.get("cart_hash") == doc["hash"],
-            "amount": (payload.get("amount") or {}).get("value") == cart["total_tetri"],
+            "amount": payload.get("amount_tetri") == cart["total_tetri"] and payload.get("currency", "GEL") == "GEL",
             "destination": payload.get("destination_ref") == cart["destination_ref"],
         }
         bad = [k for k, ok in checks.items() if not ok]

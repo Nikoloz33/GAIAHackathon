@@ -1,0 +1,698 @@
+"""Control Service orchestration: the deterministic component the agent can't bypass.
+
+The LLM proposes (propose_payment); this code decides. Every state change is audited, every
+budget effect goes through the ledger, every payment needs a mandate signed here.
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+import secrets
+from datetime import timedelta
+from pathlib import Path
+from typing import Any, Protocol
+
+from pydantic import ValidationError
+
+from common import clock
+from common.crypto import Signer, hash_obj, verify_signature
+from common.db import DocStore
+from common.ids import new_id
+from common.money import fmt_gel
+from common.sse import Broadcaster
+
+from . import approvals as ap
+from .audit import AuditLog
+from .firewall import Firewall, PassThroughFirewall
+from .ledger import Ledger, period_key
+from .mandates import MandateService, intent_mandate
+from .payments import RESERVING, TERMINAL, check
+from .policy.engine import Decision, EvalContext, Reason, evaluate
+from .policy.schema import Policy
+
+log = logging.getLogger("control")
+HOLD_GUARD = timedelta(days=28)
+
+
+class ControlError(Exception):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+class MerchantAPI(Protocol):
+    async def get_signed_cart(self, merchant_id: str, cart_id: str) -> dict: ...
+    async def get_product(self, merchant_id: str, product_id: str) -> dict: ...
+    async def capture(self, merchant_id: str, order_id: str) -> dict: ...
+    async def void(self, merchant_id: str, order_id: str) -> dict: ...
+
+
+class NotifierAPI(Protocol):
+    async def notify(self, member_id: str, title: str, body: str, *, severity: str = "info", data: dict | None = None) -> None: ...
+
+
+class NullNotifier:
+    async def notify(self, member_id, title, body, *, severity="info", data=None):
+        return None
+
+
+class ControlService:
+    def __init__(self, store: DocStore, signer: Signer, merchants: MerchantAPI, *, notifier: NotifierAPI | None = None,
+                 firewall: Firewall | None = None, keys_dir: Path | None = None, demo_veto_seconds: int | None = None):
+        self.store = store
+        self.signer = signer
+        self.merchants = merchants
+        self.notifier = notifier or NullNotifier()
+        self.firewall = firewall or PassThroughFirewall()
+        self.keys_dir = keys_dir
+        self.demo_veto_seconds = demo_veto_seconds
+        self.audit = AuditLog(store)
+        self.ledger = Ledger(store)
+        self.mandates = MandateService(store, signer)
+        self.bus = Broadcaster()
+        self.audit.listeners.append(lambda ev: self.bus.publish({"type": "audit", "event": ev}))
+
+    # ================= directory =================
+    def org(self, org_id: str) -> dict[str, Any]:
+        o = self.store.get("orgs", org_id)
+        if not o:
+            raise ControlError("unknown organisation", 404)
+        return o
+
+    def member(self, member_id: str) -> dict[str, Any]:
+        m = self.store.get("members", member_id)
+        if not m:
+            raise ControlError("unknown member", 404)
+        return m
+
+    def members(self, org_id: str) -> list[dict[str, Any]]:
+        return self.store.list("members", lambda m: m["org_id"] == org_id)
+
+    def destinations(self, org_id: str) -> list[dict[str, Any]]:
+        return self.store.list("destinations", lambda d: d["org_id"] == org_id)
+
+    def name(self, member_id: str) -> str:
+        m = self.store.get("members", member_id)
+        return m["display_name"] if m else member_id
+
+    def member_signer(self, member_id: str) -> Signer:
+        """MOCK: per-member signing key (in production: the sponsor's device-bound passkey)."""
+        return Signer.load_or_create(f"member-{member_id}", self.keys_dir or Path(".keys"))
+
+    # ================= sessions (agent host) =================
+    def create_session(self, member_id: str) -> dict[str, Any]:
+        m = self.member(member_id)
+        token = secrets.token_urlsafe(24)
+        sid = new_id("ses")
+        self.store.put("sessions", sid, {"session_id": sid, "member_id": member_id, "org_id": m["org_id"],
+                                         "token_hash": hashlib.sha256(token.encode()).hexdigest(), "created_at": clock.iso()})
+        self.audit.append(f"member:{member_id}", "session.started", {"session_id": sid}, org_id=m["org_id"])
+        return {"session_id": sid, "token": token, "member_id": member_id, "org_id": m["org_id"]}
+
+    def session_by_token(self, token: str | None) -> dict[str, Any]:
+        if not token:
+            raise ControlError("missing session token", 401)
+        h = hashlib.sha256(token.encode()).hexdigest()
+        found = self.store.list("sessions", lambda s: s["token_hash"] == h)
+        if not found:
+            raise ControlError("invalid session token", 401)
+        return found[0]
+
+    def add_transcript(self, session_id: str, role: str, text: str) -> dict[str, Any]:
+        s = self.store.get("sessions", session_id)
+        if not s:
+            raise ControlError("unknown session", 404)
+        tid = new_id("tr")
+        self.store.put("transcripts", tid, {"id": tid, "session_id": session_id, "role": role, "text": text[:4000], "ts": clock.iso()})
+        findings = []
+        if role == "user":  # scan spender messages for scam patterns (never blocks the spender)
+            res = self.firewall.scan(text, source="spender_message")
+            findings = self._store_findings(session_id, "spender_message", res.findings)
+            if res.risk in ("medium", "high"):
+                self._alert_scam(s, f"საეჭვო საუბარი: {text[:200]}", res.findings)
+        self.audit.append(f"member:{s['member_id']}" if role == "user" else "agent", f"transcript.{role}",
+                          {"session_id": session_id, "text": text[:500]}, org_id=s["org_id"])
+        return {"ok": True, "findings": findings}
+
+    def transcript(self, session_id: str, limit: int = 20) -> list[dict[str, Any]]:
+        return self.store.list("transcripts", lambda t: t["session_id"] == session_id)[-limit:]
+
+    # ================= firewall =================
+    def _store_findings(self, session_id: str | None, source: str, findings: list[dict]) -> list[dict]:
+        out = []
+        for f in findings:
+            fid = new_id("fw")
+            doc = {"id": fid, "session_id": session_id, "source": source, "at": clock.iso(), **f}
+            self.store.put("findings", fid, doc)
+            out.append(doc)
+        if findings:
+            s = self.store.get("sessions", session_id) if session_id else None
+            self.audit.append("firewall", "firewall.flagged", {"source": source, "findings": findings}, org_id=s["org_id"] if s else None)
+        return out
+
+    def scan(self, text: str, source: str, session_id: str | None = None) -> dict[str, Any]:
+        res = self.firewall.scan(text, source=source)
+        self._store_findings(session_id, source, res.findings)
+        return {"clean_text": res.clean_text, "findings": res.findings, "risk": res.risk}
+
+    def session_findings(self, session_id: str) -> list[dict]:
+        return self.store.list("findings", lambda f: f.get("session_id") == session_id)
+
+    def _alert_scam(self, session: dict, summary: str, findings: list[dict]) -> None:
+        org_id = session["org_id"]
+        approvers = ap.resolve(["role:approver", "role:owner"], self.members(org_id), exclude=session["member_id"])
+        excerpt = [f"{t['role']}: {t['text'][:160]}" for t in self.transcript(session["session_id"], 6)]
+        for a in approvers:
+            self._notify(a, "⚠️ თაღლითობის მცდელობა", f"{self.name(session['member_id'])}: {summary}", severity="urgent",
+                         data={"kind": "scam_alert", "session_id": session["session_id"], "transcript": excerpt,
+                               "rules": sorted({f.get('rule_id') for f in findings})})
+        self.audit.append("control", "alert.scam", {"session_id": session["session_id"], "to": approvers, "summary": summary}, org_id=org_id)
+
+    def report_suspicious(self, session: dict, text: str, context: str | None) -> dict[str, Any]:
+        f = [{"rule_id": "agent_report", "severity": "medium", "family": "agent_report", "excerpt": text[:300]}]
+        self._store_findings(session["session_id"], "agent_report", f)
+        self._alert_scam(session, f"{text[:200]}" + (f" ({context[:100]})" if context else ""), f)
+        return {"ok": True, "message": "Approvers were alerted. Do not send money; reassure the spender calmly."}
+
+    # ================= policies =================
+    def save_policy(self, org_id: str, document: dict[str, Any], *, created_by: str) -> dict[str, Any]:
+        self.org(org_id)
+        try:
+            pol = Policy.model_validate({**document, "org_id": org_id})
+        except ValidationError as e:
+            raise ControlError(f"invalid policy: {e.errors()[0]['msg'] if e.errors() else e}") from e
+        members = self.members(org_id)
+        spenders = [m["member_id"] for m in members if set(pol.applies_to.roles) & set(m["roles"])] + pol.applies_to.member_ids
+        probs = ap.check_policy_quorum([r.model_dump(by_alias=True) for r in pol.approval_rules], members, spenders)
+        if probs:
+            raise ControlError("invalid policy: " + "; ".join(probs))
+        prev = [p for p in self.store.list("policies", lambda p: p["policy_id"] == pol.policy_id)]
+        version = max([p["version"] for p in prev], default=0) + 1
+        doc_id = f"{pol.policy_id}@v{version}"
+        doc = {"id": doc_id, "policy_id": pol.policy_id, "org_id": org_id, "version": version, "status": "draft",
+               "document": {**pol.model_dump(by_alias=True), "version": version}, "created_by": created_by, "created_at": clock.iso()}
+        self.store.put("policies", doc_id, doc)
+        self.audit.append(f"member:{created_by}", "policy.drafted", {"policy": doc_id}, org_id=org_id)
+        return doc
+
+    def activate_policy(self, doc_id: str, member_id: str, description_ka: str = "") -> dict[str, Any]:
+        doc = self.store.get("policies", doc_id)
+        if not doc:
+            raise ControlError("unknown policy", 404)
+        m = self.member(member_id)
+        if m["org_id"] != doc["org_id"] or "owner" not in m["roles"]:
+            raise ControlError("only the organisation owner (sponsor) can activate a policy", 403)
+        im = intent_mandate(doc["document"], self.org(doc["org_id"]), description_ka or doc["document"].get("name") or doc["policy_id"])
+        signer = self.member_signer(member_id)
+        for p in self.store.list("policies", lambda p: p["policy_id"] == doc["policy_id"] and p["status"] == "active"):
+            self.store.put("policies", p["id"], {**p, "status": "superseded"})
+        doc = {**doc, "status": "active", "intent_mandate": im, "intent_signature": signer.sign(im), "signer_public_key": signer.public_key_b64(),
+               "activated_by": member_id, "activated_at": clock.iso()}
+        self.store.put("policies", doc_id, doc)
+        self.audit.append(f"member:{member_id}", "policy.activated", {"policy": doc_id}, org_id=doc["org_id"])
+        return doc
+
+    def revoke_policy(self, doc_id: str, member_id: str) -> dict[str, Any]:
+        doc = self.store.get("policies", doc_id)
+        m = self.member(member_id)
+        if not doc or m["org_id"] != doc["org_id"] or "owner" not in m["roles"]:
+            raise ControlError("only the owner can revoke", 403)
+        doc = {**doc, "status": "revoked"}
+        self.store.put("policies", doc_id, doc)
+        self.audit.append(f"member:{member_id}", "policy.revoked", {"policy": doc_id}, org_id=doc["org_id"])
+        return doc
+
+    def policy_for(self, member: dict[str, Any]) -> dict[str, Any] | None:
+        active = self.store.list("policies", lambda p: p["org_id"] == member["org_id"] and p["status"] == "active")
+        named = [p for p in active if member["member_id"] in p["document"]["applies_to"].get("member_ids", [])]
+        by_role = [p for p in active if set(p["document"]["applies_to"].get("roles", [])) & set(member["roles"])]
+        pool = named or by_role
+        return sorted(pool, key=lambda p: p["version"])[-1] if pool else None
+
+    def _intent_valid(self, pdoc: dict[str, Any]) -> bool:
+        return bool(pdoc.get("intent_mandate")) and verify_signature(pdoc["intent_mandate"], pdoc.get("intent_signature", {}), pdoc.get("signer_public_key", ""))
+
+    # ================= allowance =================
+    def allowance(self, session: dict[str, Any]) -> dict[str, Any]:
+        member = self.member(session["member_id"])
+        org = self.org(member["org_id"])
+        pdoc = self.policy_for(member)
+        dests = [{"destination_ref": d["destination_id"], "label": d["label"]} for d in self.destinations(org["org_id"])]
+        if not pdoc:
+            return {"member": member["display_name"], "has_policy": False, "rules_ka": "აქტიური წესები არ არის — ყიდვა შეუძლებელია.", "destinations": dests}
+        p = Policy.model_validate(pdoc["document"])
+        usage = self._budget_usage(p, member, org)
+        allowed_dests = [d for d in dests if not p.destinations or d["destination_ref"] in p.destinations]
+        merchants = [m for m in org.get("merchants", []) if not p.merchants.allow or m in p.merchants.allow]
+        rules = []
+        for r in p.approval_rules:
+            if r.then == "AUTO_WITH_VETO":
+                rules.append(f"{r.if_}: ავტომატურად (დამტკიცებულს შეუძლია გაუქმება {r.veto_window_minutes} წუთში)")
+            elif r.then == "AUTO":
+                rules.append(f"{r.if_}: ავტომატურად")
+            elif r.then == "APPROVE":
+                names = ", ".join(self.name(x) for x in ap.resolve(r.approvers, self.members(org["org_id"]), exclude=member["member_id"]))
+                rules.append(f"{r.if_}: საჭიროა დადასტურება ({r.quorum}) — {names}")
+            else:
+                rules.append(f"{r.if_}: აკრძალულია")
+        remaining = p.budget.amount - usage["used"]
+        return {
+            "member": member["display_name"], "organisation": org["name"], "has_policy": True,
+            "budget": {"period": p.budget.period, "limit_tetri": p.budget.amount, "spent_tetri": usage["spent"],
+                       "pending_tetri": usage["reserved"], "remaining_tetri": max(remaining, 0)},
+            "per_item_max_tetri": p.per_item_max, "on_limit_exceeded": p.on_limit_exceeded,
+            "categories_allowed": p.categories.allow, "categories_denied": p.categories.deny,
+            "merchants": merchants, "destinations": allowed_dests,
+            "approval_rules_ka": rules, "spender_profile": p.spender_profile.model_dump(),
+            "rules_ka": (f"ბიუჯეტი: {fmt_gel(p.budget.amount)} / {p.budget.period}, დარჩენილი {fmt_gel(max(remaining, 0))}. "
+                         + (f"ერთი ნივთი მაქს. {fmt_gel(p.per_item_max)}. " if p.per_item_max else "")
+                         + "მაღაზიები: " + ", ".join(merchants) + ". "
+                         + "დაშვებული კატეგორიები: " + (", ".join(p.categories.allow) or "ყველა") + ". "
+                         + "წესები: " + "; ".join(rules)),
+            "note": "Amounts are tetri (100 = 1 GEL). Use a destination_ref from this list for create_checkout.",
+        }
+
+    def _budget_usage(self, p: Policy, member: dict, org: dict) -> dict[str, int]:
+        per = period_key(p.budget.period)
+        if p.budget.scope == "pool":
+            return self.ledger.usage(org_id=org["org_id"], policy_id=p.policy_id, period=per)
+        return self.ledger.usage(member_id=member["member_id"], period=per)
+
+    # ================= payment requests =================
+    def _req(self, request_id: str) -> dict[str, Any]:
+        r = self.store.get("requests", request_id)
+        if not r:
+            raise ControlError("unknown request", 404)
+        return r
+
+    def _save(self, req: dict[str, Any]) -> dict[str, Any]:
+        req["updated_at"] = clock.iso()
+        self.store.put("requests", req["request_id"], req)
+        return req
+
+    def _transition(self, req: dict[str, Any], dst: str, actor: str, **extra: Any) -> dict[str, Any]:
+        src = req["state"]
+        check(src, dst)
+        req["state"] = dst
+        req.setdefault("history", []).append({"at": clock.iso(), "from": src, "to": dst, "by": actor})
+        req.update(extra)
+        if dst in RESERVING and src not in RESERVING:
+            self.ledger.reserve(req)
+        if dst in TERMINAL and dst != "REFUNDED" and src in RESERVING:
+            self.ledger.release(req)
+        self._save(req)
+        self.audit.append(actor, "payment.state", {"from": src, "to": dst, "amount_tetri": req["total"], "merchant": req["merchant_id"],
+                                                   **{k: v for k, v in extra.items() if k in ("order_id", "result_code")}},
+                          org_id=req["org_id"], request_id=req["request_id"])
+        self.bus.publish({"type": "request.updated", "request_id": req["request_id"], "session_id": req.get("session_id"),
+                          "org_id": req["org_id"], "state": dst, "view": self.view(req)})
+        return req
+
+    async def propose(self, session: dict[str, Any], merchant_id: str, cart_id: str, justification: str) -> dict[str, Any]:
+        member = self.member(session["member_id"])
+        org = self.org(member["org_id"])
+        try:
+            signed = await self.merchants.get_signed_cart(merchant_id, cart_id)
+        except Exception as e:
+            raise ControlError(f"could not fetch cart {cart_id} from {merchant_id}: {e}")
+        cart, cart_hash = signed["payload"], signed["hash"]
+        idem = hash_obj({"session": session["session_id"], "cart_hash": cart_hash})
+        existing = self.store.list("requests", lambda r: r.get("idempotency_key") == idem)
+        if existing:
+            return self.view(existing[0])
+
+        reg = self.store.get("registry", merchant_id)
+        sig_ok = bool(reg) and verify_signature(cart, signed.get("signature", {}), reg["public_key"]) \
+            and hash_obj(cart) == cart_hash and cart.get("merchant_id") == merchant_id and cart.get("cart_id") == cart_id
+
+        # Control re-scans seller content itself (independent of the agent host's scan).
+        product_findings: list[dict] = []
+        for it in cart.get("items", []):
+            try:
+                prod = await self.merchants.get_product(merchant_id, it["product_id"])
+                res = self.firewall.scan(prod.get("description_ka", "") + " " + prod.get("title_ka", ""), source=f"product:{it['product_id']}")
+                product_findings += [{**f, "source": f"product:{it['product_id']}"} for f in res.findings]
+            except Exception as e:
+                log.warning("product rescan failed: %s", e)
+        if product_findings:
+            self._store_findings(session["session_id"], f"cart:{cart_id}", product_findings)
+        findings = self.session_findings(session["session_id"])
+
+        pdoc = self.policy_for(member)
+        now = clock.now()
+        req: dict[str, Any] = {
+            "request_id": new_id("pr"), "org_id": org["org_id"], "member_id": member["member_id"], "session_id": session["session_id"],
+            "merchant_id": merchant_id, "cart_id": cart_id, "cart_hash": cart_hash, "cart": cart, "total": int(cart.get("total_tetri", 0)),
+            "state": "PROPOSED", "justification": (justification or "")[:1000], "idempotency_key": idem,
+            "spender_words": [t["text"] for t in self.transcript(session["session_id"], 10) if t["role"] == "user"][-3:],
+            "policy_id": pdoc["policy_id"] if pdoc else None, "policy_version": pdoc["version"] if pdoc else None,
+            "period": period_key(Policy.model_validate(pdoc["document"]).budget.period if pdoc else "month"),
+            "votes": [], "eligible": [], "quorum": 0, "created_at": clock.iso(now), "history": [],
+        }
+        self._save(req)
+        self.audit.append("agent", "payment.proposed", {"merchant": merchant_id, "cart_id": cart_id, "amount_tetri": req["total"],
+                                                        "justification": req["justification"][:300]}, org_id=org["org_id"], request_id=req["request_id"])
+        if not pdoc:
+            d = Decision("DENY", [Reason("NO_POLICY", "hard", "აქტიური წესები არ არის.", "No active policy applies to this member.")])
+            return await self._apply_decision(req, d, member, org)
+        p = Policy.model_validate(pdoc["document"])
+        usage = self._budget_usage(p, member, org)
+        pool_used = self.ledger.usage(org_id=org["org_id"], period=period_key("month"))["used"] if org.get("pool_budget") else 0
+        today = clock.now_local().date().isoformat()
+        orders_today = len(self.store.list("requests", lambda r: r["member_id"] == member["member_id"] and r["request_id"] != req["request_id"]
+                                           and r["created_at"] and clock.parse(r["created_at"]).astimezone(clock.TBILISI).date().isoformat() == today
+                                           and r["state"] not in ("DENIED", "PROPOSED")))
+        ctx = EvalContext(
+            policy=p, cart=cart, cart_signature_valid=sig_ok, merchant_in_registry=bool(reg and reg.get("verified", True)),
+            org_merchants=set(org.get("merchants", [])), org_destinations={d["destination_id"] for d in self.destinations(org["org_id"])},
+            budget_used=usage["used"], orders_today=orders_today,
+            findings=[{"severity": f.get("severity"), "rule_id": f.get("rule_id"), "source": f.get("source")} for f in findings],
+            now_local=clock.now_local(), policy_active=True, intent_signature_valid=self._intent_valid(pdoc),
+            pool_budget=org.get("pool_budget"), pool_used=pool_used, price_changed=bool(cart.get("price_changed")),
+        )
+        return await self._apply_decision(req, evaluate(ctx), member, org)
+
+    async def _apply_decision(self, req: dict, d: Decision, member: dict, org: dict) -> dict[str, Any]:
+        req["decision"] = d.action
+        req["reasons"] = [r.__dict__ for r in d.reasons]
+        req["rule_index"] = d.rule_index
+        req["escalated"] = d.escalated
+        self.audit.append("control", "policy.decision", d.as_dict(), org_id=org["org_id"], request_id=req["request_id"])
+        if d.action == "DENY":
+            self._transition(req, "DENIED", "control")
+            if any(r.code == "FIREWALL_HIGH" for r in d.reasons):
+                sess = self.store.get("sessions", req["session_id"])
+                if sess:
+                    self._alert_scam(sess, f"დაბლოკილი გადახდა: {fmt_gel(req['total'])}, {req['merchant_id']}", [])
+            return self.view(req)
+        if d.action == "QUEUE":
+            self._transition(req, "QUEUED", "control")
+            return self.view(req)
+        rule = d.rule
+        assert rule is not None
+        members = self.members(org["org_id"])
+        if d.action == "APPROVE":
+            elig = ap.resolve(rule.approvers, members, exclude=member["member_id"])
+            if len(elig) < rule.quorum:
+                req["reasons"].append(Reason("MISCONFIGURED", "hard", "დამადასტურებლები არ არის საკმარისი.", "Not enough eligible approvers.").__dict__)
+                self._transition(req, "DENIED", "control")
+                return self.view(req)
+            deadline = clock.now() + timedelta(minutes=rule.timeout_minutes)
+            self._transition(req, "PENDING_APPROVAL", "control", eligible=elig, quorum=rule.quorum, capture_mode="immediate",
+                             approval_deadline=clock.iso(deadline), escalate_to=rule.escalate_to, escalated_once=False)
+            for a in elig:
+                self._notify_approval_request(req, a)
+            return self.view(req)
+        # AUTO / AUTO_WITH_VETO
+        deferred = d.action == "AUTO_WITH_VETO"
+        window = (self.demo_veto_seconds if self.demo_veto_seconds is not None else rule.veto_window_minutes * 60) if deferred else 0
+        self._transition(req, "AUTHORIZED", "control", capture_mode="deferred" if deferred else "immediate",
+                         veto_window_seconds=window, vetoers=ap.resolve(rule.vetoers, members, exclude=member["member_id"]) if deferred else [])
+        self._issue_mandate(req)
+        return self.view(req)
+
+    def _issue_mandate(self, req: dict[str, Any]) -> dict[str, Any]:
+        m = self.mandates.issue(req, req.get("votes", []), req.get("capture_mode", "immediate"))
+        self.audit.append("control", "mandate.issued", {"mandate_id": m["mandate_id"], "cart_hash": req["cart_hash"],
+                                                       "amount_tetri": req["total"], "capture_mode": req.get("capture_mode"),
+                                                       "expires_at": m["expires_at"]}, org_id=req["org_id"], request_id=req["request_id"])
+        return m
+
+    def status(self, session: dict[str, Any], request_id: str) -> dict[str, Any]:
+        req = self._req(request_id)
+        if req["member_id"] != session["member_id"]:
+            raise ControlError("unknown request", 404)
+        if req["state"] == "AUTHORIZED" and not self.mandates.live_for(request_id):
+            if clock.parse(req["cart"]["expires_at"]) > clock.now():
+                self._issue_mandate(req)
+        return self.view(req)
+
+    def view(self, req: dict[str, Any]) -> dict[str, Any]:
+        state = req["state"]
+        decision = {"AUTHORIZED": "AUTO", "PENDING_APPROVAL": "PENDING_APPROVAL", "QUEUED": "QUEUED", "DENIED": "DENIED"}.get(state, state)
+        if state in ("AUTHORIZED",) and req.get("votes"):
+            decision = "APPROVED"
+        out: dict[str, Any] = {
+            "request_id": req["request_id"], "state": state, "decision": decision, "merchant_id": req["merchant_id"],
+            "cart_id": req["cart_id"], "amount_tetri": req["total"], "amount": fmt_gel(req["total"]),
+            "reasons_ka": [r["text_ka"] for r in req.get("reasons", []) if r["kind"] != "info" or r["code"] in ("QUIET_HOURS", "APPROVAL_REQUIRED")],
+            "reason_codes": [r["code"] for r in req.get("reasons", [])],
+        }
+        if state == "AUTHORIZED":
+            m = self.mandates.live_for(req["request_id"])
+            out["payment_mandate_id"] = m["mandate_id"] if m else None
+            out["capture_mode"] = req.get("capture_mode")
+            if req.get("capture_mode") == "deferred":
+                out["veto_window_minutes"] = round(req.get("veto_window_seconds", 0) / 60, 1)
+            out["next_step"] = f"Call {req['merchant_id']}__complete_checkout with cart_id={req['cart_id']} and payment_mandate_id."
+        elif state == "PENDING_APPROVAL":
+            approved = [v["member_id"] for v in req.get("votes", []) if v["vote"] == "approve"]
+            out.update(approvers=[self.name(x) for x in req.get("eligible", [])], quorum=req.get("quorum"),
+                       approved_by=[self.name(x) for x in approved], approval_deadline=req.get("approval_deadline"),
+                       next_step="Tell the spender who was asked to approve. You will be notified when they decide; do not retry.")
+        elif state == "DENIED":
+            out["next_step"] = "Explain the reasons simply and kindly. Do not retry the same cart. Offer an allowed alternative if one fits."
+        elif state == "REJECTED":
+            out["rejected_by"] = [self.name(v["member_id"]) for v in req.get("votes", []) if v["vote"] == "reject"]
+            out["comments"] = [v.get("comment") for v in req.get("votes", []) if v.get("comment")]
+            out["next_step"] = "Tell the spender politely it was not approved and offer a cheaper or different allowed option."
+        elif state == "QUEUED":
+            out["next_step"] = "Quiet hours: the request will be processed in the morning. Tell the spender."
+        elif state in ("HELD", "EXECUTING"):
+            out["order_id"] = req.get("order_id")
+            if req.get("veto_deadline"):
+                out["veto_deadline"] = req["veto_deadline"]
+        elif state == "AWAITING_PAYER":
+            out["next_step"] = "The approver must finish payment on the tPay page on their phone. Tell the spender it is waiting for them."
+        elif state == "FAILED":
+            out["result_code"] = req.get("result_code")
+            out["next_step"] = "Payment was declined by the bank. Tell the spender calmly; approvers were notified to update the card. Do not retry."
+        elif state in ("CAPTURED", "PARTIALLY_REFUNDED", "REFUNDED"):
+            out.update(order_id=req.get("order_id"), confirmed_tetri=req.get("confirmed_tetri"), refunded_tetri=req.get("refunded_tetri", 0))
+        elif state == "EXPIRED":
+            out["next_step"] = "The request expired without a decision. Tell the spender; they can ask again."
+        return out
+
+    # ================= approvals / veto =================
+    def vote(self, request_id: str, member_id: str, vote: str, comment: str | None = None) -> dict[str, Any]:
+        with self.store.lock:
+            req = self._req(request_id)
+            if req["state"] != "PENDING_APPROVAL":
+                raise ControlError(f"request is {req['state']}, not pending approval", 409)
+            try:
+                votes, outcome = ap.cast(req.get("votes", []), req["eligible"], req["quorum"], member_id, vote,
+                                         requester=req["member_id"], comment=comment, at=clock.iso())
+            except ap.ApprovalError as e:
+                raise ControlError(str(e), 409 if e.code == "conflict" else 403) from e
+            if outcome == "noop":
+                return self.view(req)
+            req["votes"] = votes
+            self._save(req)
+            self.audit.append(f"member:{member_id}", f"approval.{vote}", {"comment": comment, "outcome": outcome},
+                              org_id=req["org_id"], request_id=request_id)
+            if outcome == "approved":
+                self._transition(req, "AUTHORIZED", f"member:{member_id}")
+                self._issue_mandate(req)
+            elif outcome == "rejected":
+                self._transition(req, "REJECTED", f"member:{member_id}")
+            else:
+                self.bus.publish({"type": "request.updated", "request_id": request_id, "session_id": req.get("session_id"),
+                                  "org_id": req["org_id"], "state": req["state"], "view": self.view(req)})
+        return self.view(req)
+
+    async def veto(self, request_id: str, member_id: str, comment: str | None = None) -> dict[str, Any]:
+        req = self._req(request_id)
+        if member_id not in req.get("vetoers", []):
+            raise ControlError("this member cannot veto this purchase", 403)
+        if req.get("veto_deadline") and clock.parse(req["veto_deadline"]) <= clock.now():
+            raise ControlError("the veto window has closed", 409)
+        self.audit.append(f"member:{member_id}", "approval.veto", {"comment": comment}, org_id=req["org_id"], request_id=request_id)
+        if req["state"] == "AUTHORIZED":
+            self.mandates.revoke_all(request_id)
+            self._transition(req, "VOIDED", f"member:{member_id}", vetoed_by=member_id)
+        elif req["state"] == "EXECUTING":
+            req["veto_requested"] = member_id
+            self._save(req)
+        elif req["state"] == "HELD":
+            req["veto_requested"] = member_id
+            self._save(req)
+            await self.merchants.void(req["merchant_id"], req["order_id"])
+        else:
+            raise ControlError(f"cannot veto in state {req['state']}", 409)
+        return self.view(self._req(request_id))
+
+    # ================= merchant side =================
+    def consume_mandate(self, mandate_id: str, merchant_id: str, cart_hash: str) -> tuple[bool, str]:
+        m = self.mandates.get(mandate_id)
+        if not m:
+            return False, "unknown mandate"
+        req = self._req(m["request_id"])
+        if req["state"] != "AUTHORIZED":
+            return False, f"request is {req['state']}"
+        ok, why = self.mandates.consume(mandate_id, merchant_id, cart_hash)
+        self.audit.append(f"merchant:{merchant_id}", "mandate.consume", {"mandate_id": mandate_id, "ok": ok, "reason": why},
+                          org_id=req["org_id"], request_id=req["request_id"])
+        if ok:
+            self._transition(req, "EXECUTING", f"merchant:{merchant_id}", mandate_id=mandate_id)
+        return ok, why
+
+    async def merchant_event(self, ev: dict[str, Any]) -> dict[str, Any]:
+        if self.store.get("merchant_events", ev["event_id"]):
+            return {"ok": True, "duplicate": True}
+        self.store.put("merchant_events", ev["event_id"], ev)
+        req = self.store.get("requests", ev.get("request_id") or "")
+        if not req:
+            return {"ok": False, "error": "unknown request"}
+        actor = f"merchant:{ev['merchant_id']}"
+        kind, st = ev["event"], req["state"]
+        extra = {"order_id": ev.get("order_id"), "pay_id": ev.get("pay_id")}
+        if kind == "HELD" and st in ("EXECUTING", "AWAITING_PAYER"):
+            if req.get("capture_mode") == "deferred":
+                extra["veto_deadline"] = clock.iso(clock.now() + timedelta(seconds=req.get("veto_window_seconds", 0)))
+            self._transition(req, "HELD", actor, **extra)
+            if req.get("capture_mode") == "deferred":
+                for v in req.get("vetoers", []):
+                    self._notify(v, "ახალი შენაძენი", f"{self.name(req['member_id'])}: {self._items_text(req)}, {fmt_gel(req['total'])}, "
+                                 f"{req['merchant_id']}. გავაუქმოთ {round(req.get('veto_window_seconds', 0) / 60)} წუთში?",
+                                 data={"kind": "veto_window", "request_id": req["request_id"], "actions": ["veto"], "veto_deadline": extra["veto_deadline"]})
+            if req.get("veto_requested"):
+                await self.merchants.void(req["merchant_id"], ev["order_id"])
+        elif kind == "CAPTURED" and st in ("EXECUTING", "AWAITING_PAYER", "HELD"):
+            self.ledger.capture(req, int(ev.get("confirmed_tetri") or req["total"]))
+            self._transition(req, "CAPTURED", actor, confirmed_tetri=ev.get("confirmed_tetri"), **extra)
+            self._notify_org(req, "შენაძენი დასრულდა", f"{self.name(req['member_id'])}: {self._items_text(req)}, {fmt_gel(req['total'])} — გადახდა დადასტურდა.")
+        elif kind == "FAILED" and st in ("EXECUTING", "AWAITING_PAYER"):
+            self._transition(req, "FAILED", actor, result_code=ev.get("result_code"), **extra)
+            self._notify_org(req, "ბარათმა უარი თქვა", f"{req['merchant_id']}: გადახდა უარყოფილია ({ev.get('result_code')}). გთხოვთ, განაახლოთ ბარათი.",
+                             severity="warning", data={"kind": "card_declined", "request_id": req["request_id"], "result_code": ev.get("result_code")})
+        elif kind == "VOIDED" and st in ("HELD", "EXECUTING"):
+            self._transition(req, "VOIDED", actor, **extra)
+        elif kind == "AWAITING_PAYER" and st == "EXECUTING":
+            self._transition(req, "AWAITING_PAYER", actor, approval_url=ev.get("approval_url"), **extra)
+            self._notify_org(req, "საჭიროა გადახდა tPay-ზე", f"{req['merchant_id']}-ზე შენახული ბარათი არ არის. გადაიხადეთ {fmt_gel(req['total'])} tPay-ის გვერდზე.",
+                             data={"kind": "pay_on_tpay", "request_id": req["request_id"], "approval_url": ev.get("approval_url")})
+        elif kind in ("PARTIALLY_REFUNDED", "REFUNDED") and st in ("CAPTURED", "PARTIALLY_REFUNDED"):
+            returned = int(ev.get("returned_tetri") or 0)
+            delta = returned - int(req.get("refunded_tetri") or 0)
+            self.ledger.refund(req, ev["event_id"], delta)
+            self._transition(req, kind, actor, refunded_tetri=returned, **extra)
+            self._notify_org(req, "თანხა დაბრუნდა", f"{req['merchant_id']}: დაბრუნდა {fmt_gel(delta)}.")
+        else:
+            self.audit.append(actor, "merchant.event_ignored", {"event": kind, "state": st}, org_id=req["org_id"], request_id=req["request_id"])
+        return {"ok": True}
+
+    # ================= scheduler =================
+    async def tick(self) -> None:
+        now = clock.now()
+        for req in self.store.list("requests", lambda r: r["state"] in ("PENDING_APPROVAL", "HELD", "AUTHORIZED", "QUEUED")):
+            try:
+                if req["state"] == "PENDING_APPROVAL" and clock.parse(req["approval_deadline"]) <= now:
+                    if req.get("escalate_to") and not req.get("escalated_once"):
+                        extra = [x for x in ap.resolve(req["escalate_to"], self.members(req["org_id"]), exclude=req["member_id"]) if x not in req["eligible"]]
+                        req.update(eligible=req["eligible"] + extra, escalated_once=True,
+                                   approval_deadline=clock.iso(now + timedelta(minutes=60)))
+                        self._save(req)
+                        self.audit.append("scheduler", "approval.escalated", {"added": extra}, org_id=req["org_id"], request_id=req["request_id"])
+                        for a in extra:
+                            self._notify_approval_request(req, a)
+                    else:
+                        self._transition(req, "EXPIRED", "scheduler")
+                elif req["state"] == "HELD" and req.get("capture_mode") == "deferred" and not req.get("veto_requested") \
+                        and req.get("veto_deadline") and clock.parse(req["veto_deadline"]) <= now:
+                    await self._capture(req, "veto window closed")
+                elif req["state"] == "HELD" and clock.parse(req["updated_at"]) + HOLD_GUARD <= now:
+                    await self._capture(req, "30-day hold guard")
+                elif req["state"] == "AUTHORIZED" and clock.parse(req["cart"]["expires_at"]) <= now and not self.mandates.live_for(req["request_id"]):
+                    self._transition(req, "EXPIRED", "scheduler")
+                elif req["state"] == "QUEUED":
+                    await self._requeue(req)
+            except Exception as e:
+                log.warning("tick %s: %s", req["request_id"], e)
+
+    async def _capture(self, req: dict, why: str) -> None:
+        if req.get("capture_requested"):
+            return
+        req["capture_requested"] = clock.iso()
+        self._save(req)
+        self.audit.append("scheduler", "capture.requested", {"why": why}, org_id=req["org_id"], request_id=req["request_id"])
+        await self.merchants.capture(req["merchant_id"], req["order_id"])
+
+    async def close_veto_window(self, request_id: str) -> dict[str, Any]:
+        """DEMO: end the veto window now."""
+        req = self._req(request_id)
+        if req["state"] == "HELD":
+            req["veto_deadline"] = clock.iso()
+            self._save(req)
+            await self._capture(req, "demo: window closed early")
+        return self.view(self._req(request_id))
+
+    async def _requeue(self, req: dict) -> None:
+        sess = self.store.get("sessions", req["session_id"])
+        member, org = self.member(req["member_id"]), self.org(req["org_id"])
+        pdoc = self.policy_for(member)
+        if not pdoc or not sess:
+            return
+        p = Policy.model_validate(pdoc["document"])
+        if p.quiet_hours:
+            from .policy.engine import _in_quiet_hours
+            if _in_quiet_hours(clock.now_local(), p.quiet_hours.from_, p.quiet_hours.to):
+                return
+        usage = self._budget_usage(p, member, org)
+        ctx = EvalContext(policy=p, cart=req["cart"], cart_signature_valid=True, merchant_in_registry=True,
+                          org_merchants=set(org.get("merchants", [])), org_destinations={d["destination_id"] for d in self.destinations(org["org_id"])},
+                          budget_used=usage["used"], orders_today=0, findings=[], now_local=clock.now_local(),
+                          intent_signature_valid=self._intent_valid(pdoc))
+        d = evaluate(ctx)
+        if d.action == "QUEUE":
+            return
+        await self._apply_decision(req, d, member, org)
+
+    # ================= notifications =================
+    def _items_text(self, req: dict) -> str:
+        return ", ".join(f"{i['title_ka']} ×{i['qty']}" for i in req["cart"].get("items", []))
+
+    def _notify(self, member_id: str, title: str, body: str, *, severity: str = "info", data: dict | None = None) -> None:
+        import asyncio
+        nid = new_id("ntf")
+        self.store.put("notifications", nid, {"id": nid, "member_id": member_id, "title": title, "body": body,
+                                              "severity": severity, "data": data or {}, "at": clock.iso()})
+        try:
+            asyncio.get_running_loop().create_task(self.notifier.notify(member_id, title, body, severity=severity, data=data or {}))
+        except RuntimeError:
+            pass
+        self.audit.append("control", "notification.sent", {"to": member_id, "title": title, "severity": severity},
+                          org_id=self.store.get("members", member_id)["org_id"] if self.store.get("members", member_id) else None,
+                          request_id=(data or {}).get("request_id"))
+
+    def _notify_org(self, req: dict, title: str, body: str, *, severity: str = "info", data: dict | None = None) -> None:
+        targets = ap.resolve(["role:approver", "role:owner"], self.members(req["org_id"]), exclude=req["member_id"])
+        for t in targets:
+            self._notify(t, title, body, severity=severity, data=data or {"kind": "info", "request_id": req["request_id"]})
+
+    def _notify_approval_request(self, req: dict, approver_id: str) -> None:
+        why = "; ".join(r["text_ka"] for r in req.get("reasons", []) if r["kind"] in ("limit", "soft", "info"))
+        self._notify(approver_id, "საჭიროა თქვენი დადასტურება",
+                     f"{self.name(req['member_id'])}: {self._items_text(req)} — {fmt_gel(req['total'])}, {req['merchant_id']}",
+                     data={"kind": "approval_request", "request_id": req["request_id"], "actions": ["approve", "reject"],
+                           "spender_words": req.get("spender_words"), "agent_reasoning": req.get("justification"), "why": why,
+                           "quorum": req.get("quorum"), "deadline": req.get("approval_deadline")})
+
+    # ================= queries =================
+    def requests_for(self, org_id: str | None = None, member_id: str | None = None, state: str | None = None) -> list[dict]:
+        def match(r):
+            if org_id and r["org_id"] != org_id:
+                return False
+            if state and r["state"] != state:
+                return False
+            if member_id and not (member_id == r["member_id"] or member_id in r.get("eligible", []) or member_id in r.get("vetoers", [])):
+                return False
+            return True
+        return sorted(self.store.list("requests", match), key=lambda r: r["created_at"], reverse=True)
+
+    def request_detail(self, request_id: str) -> dict[str, Any]:
+        req = self._req(request_id)
+        return {**self.view(req), "cart": req["cart"], "spender": self.name(req["member_id"]), "spender_words": req.get("spender_words"),
+                "justification": req.get("justification"), "reasons": req.get("reasons"), "votes": req.get("votes"),
+                "eligible": [{"member_id": e, "name": self.name(e)} for e in req.get("eligible", [])],
+                "vetoers": req.get("vetoers", []), "veto_deadline": req.get("veto_deadline"), "history": req.get("history"),
+                "approval_url": req.get("approval_url"), "created_at": req["created_at"], "findings": req.get("findings")}
