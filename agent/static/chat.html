@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>მანდატი — ჩატი (dev)</title>
+<style>
+  body { font-family: system-ui, "Noto Sans Georgian", sans-serif; margin: 0; background: #f4f1ea; color: #1d1d1b; }
+  header { padding: 12px 16px; background: #1d3b34; color: #fff; display: flex; gap: 12px; align-items: center; }
+  header small { opacity: .7 }
+  select, button, input { font: inherit; font-size: 18px; }
+  #log { max-width: 760px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { padding: 12px 14px; border-radius: 14px; max-width: 85%; white-space: pre-wrap; line-height: 1.45; font-size: 19px; }
+  .user { align-self: flex-end; background: #1d3b34; color: #fff; }
+  .assistant { align-self: flex-start; background: #fff; border: 1px solid #ddd5c4; }
+  .tool { align-self: flex-start; font: 13px ui-monospace, monospace; color: #6b6253; }
+  .tool.bad { color: #a33; }
+  .card { align-self: flex-start; background: #fffaf0; border: 1px dashed #c9b88f; padding: 8px 12px; border-radius: 10px; font-size: 15px; }
+  form { position: sticky; bottom: 0; background: #f4f1ea; padding: 12px; display: flex; gap: 8px; max-width: 760px; margin: 0 auto; }
+  input { flex: 1; padding: 14px; border-radius: 12px; border: 1px solid #c9bfa9; }
+  button { padding: 0 20px; border-radius: 12px; border: 0; background: #c2562b; color: #fff; }
+</style>
+</head>
+<body>
+<header>
+  <strong>მანდატი</strong> <small>dev chat (the real UI is in /ui)</small>
+  <select id="member">
+    <option value="m_fam_mom">ოჯახი — ლამარა (spender)</option>
+    <option value="m_sch_teacher1">სკოლა — მასწავლებელი 1</option>
+    <option value="m_sch_teacher2">სკოლა — მასწავლებელი 2</option>
+  </select>
+  <button id="start" type="button">ახალი საუბარი</button>
+</header>
+<div id="log"></div>
+<form id="f"><input id="t" placeholder="დაწერეთ, რა გჭირდებათ…" autocomplete="off"><button>გაგზავნა</button></form>
+<script>
+const log = document.getElementById('log');
+let sid = null, live = null, cur = null;
+const add = (cls, text) => { const d = document.createElement('div'); d.className = cls; d.textContent = text; log.appendChild(d); scrollTo(0, document.body.scrollHeight); return d; };
+const gel = t => (t / 100).toFixed(2) + ' ₾';
+function cardText(c) {
+  if (c.type === 'products') return '🛒 ' + c.merchant_id + ': ' + c.items.map(i => i.title_ka + ' — ' + gel(i.price_tetri)).join(' · ');
+  if (c.type === 'cart') return '🧾 კალათა ' + c.merchant_id + ': ' + gel(c.total);
+  if (c.type === 'decision') return '⚖️ ' + c.decision + ' ' + (c.amount || '') + ' ' + (c.reasons_ka || []).join(' ');
+  if (c.type === 'order') return '📦 შეკვეთა ' + (c.order_id || '') + ': ' + c.status;
+  return c.type;
+}
+function handle(ev) {
+  if (ev.type === 'turn_started') cur = null;
+  if (ev.type === 'turn_started' && ev.system_event) add('tool', '🔔 სისტემური განახლება');
+  if (ev.type === 'text_delta') { cur = cur || add('msg assistant', ''); cur.textContent += ev.text; }
+  if (ev.type === 'text_break' || ev.type === 'tool_started') cur = null;
+  if (ev.type === 'tool_started') add('tool', '→ ' + ev.name);
+  if (ev.type === 'tool_done' && !ev.ok) add('tool bad', '✗ ' + ev.name + ': ' + (ev.error || ''));
+  if (ev.type === 'card') add('card', cardText(ev.card));
+}
+async function start() {
+  log.innerHTML = '';
+  const r = await fetch('/v1/chat/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ member_id: document.getElementById('member').value }) });
+  const s = await r.json(); sid = s.session_id;
+  add('tool', `${s.member_name} · ${s.org_name} · tone=${s.tone}`);
+  if (live) live.close();
+  live = new EventSource(`/v1/chat/sessions/${sid}/events`);  // async turns (approval arrived etc.)
+  live.onmessage = () => {};
+  ['turn_started','text_delta','text_break','tool_started','tool_done','card'].forEach(t => live.addEventListener(t, e => { const ev = JSON.parse(e.data); if (live.async) handle(ev); }));
+  live.async = true;
+}
+document.getElementById('start').onclick = start;
+document.getElementById('f').onsubmit = async e => {
+  e.preventDefault();
+  const t = document.getElementById('t'); const text = t.value.trim(); if (!text || !sid) return; t.value = '';
+  add('msg user', text);
+  live.async = false;  // this turn arrives on the POST stream; avoid double rendering
+  const r = await fetch(`/v1/chat/sessions/${sid}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
+  const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read(); if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line.startsWith('data:')) handle(JSON.parse(line.slice(5))); }
+  }
+  live.async = true;
+};
+start();
+</script>
+</body>
+</html>
