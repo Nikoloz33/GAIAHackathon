@@ -43,13 +43,19 @@ def create_app(store: DocStore | None = None, secret: str | None = None) -> Fast
     async def health():
         return {"ok": True, "service": "notifier", "mock": True}
 
+    last_seq = [0]
+
+    def next_seq() -> int:  # strictly increasing: Windows clocks can return the same time_ns twice
+        last_seq[0] = max(time.time_ns(), last_seq[0] + 1)
+        return last_seq[0]
+
     @app.post("/v1/notify")
     async def notify(req: Request):
         await require_service(req, secret, ("control",))
         n = Notification.model_validate(await req.json())
         doc = {"id": new_id("ntf"), **n.model_dump(), "title": mask_text(n.title), "body": mask_text(n.body),
                "channel": "sms" if n.severity == "urgent" else "telegram",  # MOCK channels
-               "read": False, "at": clock.iso(), "seq": time.time_ns()}  # seq: real-time order even if the demo clock is pinned
+               "read": False, "at": clock.iso(), "seq": next_seq()}  # seq: real-time order even if the demo clock is pinned
         store.put("inbox", doc["id"], doc)
         bus.publish({"type": "notification", "member_id": n.member_id, "notification": doc})
         return {"id": doc["id"], "channel": doc["channel"]}

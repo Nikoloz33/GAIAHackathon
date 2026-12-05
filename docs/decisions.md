@@ -48,6 +48,33 @@ automatic purchases wait out the veto window (`deferred`), so a sponsor's veto r
 moves. This uses tPay's existing hold, completion and cancel. Nothing new is needed from TBC.
 **Cost:** a hold needs completion within 30 days. A background guard captures or voids at day 28.
 
+### Two rails behind one payments service: Flitt sandbox (real) and mock tPay
+A real sandbox proves the integration end to end: signed requests, a hosted page, callbacks, status
+verification, capture and reverse against a provider we don't control. The mock tPay rail stays because it
+can fail on demand (`rec_nsf`, timeouts, duplicate callbacks), which a demo needs and a real sandbox can't
+promise. Both sit behind one `Rail` interface in `payments/`, the only service holding card references.
+**Cost:** two code paths to keep honest; the rail contract is tested against both.
+
+### Flitt purchases are pre-authorisations
+Ojakhi's Flitt client charged immediately. We added `preauth=Y` plus `/capture` so the veto window means the
+same on both rails: approved = held, captured when the window closes or straight away after an approval,
+reversed on veto. **Cost:** Flitt's hosted page lets a payer retry after a decline, so a declined card leaves
+the order open until its 15-minute lifetime ends instead of failing at once (verified live, see
+`docs/evidence/flitt_sandbox_run.json`).
+
+### Approvals are bound to the exact cart and rules revision
+From Ojakhi: every request carries an `authority_hash` over the cart, amount, merchant and the policy version.
+A vote must match it, the Payment Mandate carries it, and the merchant's final claim re-checks it with pause
+and expiry. Editing the rules therefore voids pending votes instead of letting an approval given under old
+rules authorise a payment under new ones. **Cost:** an approver may have to look twice after a rules edit.
+
+### The frontend is server-rendered pages behind a gateway, updated by polling
+We kept Ojakhi's pages (simpler for an older spender than a split-screen demo app) and put a gateway in front
+of every service: one origin, a signed session cookie plus CSRF, internal headers stripped, identity passed to
+control inside the gateway's own service signature. Pages poll every few seconds instead of holding SSE
+streams. **Cost:** a few seconds of latency on status changes; in exchange no streaming code in the pages and
+no browser access to internal services.
+
 ### Policy semantics we had to define (spec was silent)
 - `on_limit_exceeded: DENY | ESCALATE`. Spec Scene C (a 450 ₾ projector against an 80 ₾ item cap and a
   200 ₾ budget) is impossible under the example policy unless over-limit items can go to approval. The school
@@ -96,7 +123,13 @@ scripted provider drives tests and the offline demo.
 | Price or stock changed since search | Merchant re-checks at `create_checkout`; `update_checkout` reports `price_changed`; the engine's `PRICE_CHANGED` soft check escalates. | `test_update_checkout_reports_price_change` |
 | Approver doesn't answer | Timeout → escalate once to backup approvers → `EXPIRED`; spender told. | `test_approval_timeout_escalates_once_then_expires`, `test_backup_approver_can_approve_after_escalation` |
 | Quorum not reached / one rejects | Any eligible rejection → `REJECTED`; agent offers an alternative. | `test_scene_c_projector_quorum_two_one_rejects`, demo_flow C |
-| No saved card at that shop | `AWAITING_PAYER`: the approver pays on the tPay checkout page on their phone. | `test_no_saved_card_awaiting_payer_then_paid` |
+| No saved card at that shop | `AWAITING_PAYER`: the approver pays on the Flitt (or tPay) checkout page. | `test_no_saved_card_awaiting_payer_then_paid`, live Flitt run |
+| Flitt call times out | Payment `UNKNOWN`, never resent; resolved by a signed `/status` query. | payments rail tests |
+| Rules edited after an approval | Vote or final claim refused: "rules changed". | `test_settings_change_invalidates_pending_approval`, demo_flow F |
+| Sponsor pauses everything | New proposals `DENIED` (`PAUSED`); unused mandates refused at the final claim. | `test_pause_blocks_new_purchases_and_authorized_mandates`, demo_flow F |
+| Prescription medicine requested | Hard `DENY` with "please go to the pharmacy"; no approval can override it. | `test_prescription_medicine_is_always_denied`, demo_flow E |
+| Replayed service request | Nonce already used inside the freshness window → 401. | `test_signed_request_accepted_once` |
+| Browser sends an identity header | Gateway ignores it (identity only from its signed cookie); control ignores it outside demo mode. | `test_gateway_signed_member_can_approve_without_demo_mode`, `/lab` attack card |
 | Hold close to 30 days | Guard captures or voids at day 28. | `test_hold_guard_captures_before_30_day_limit` |
 | Poisoned product listing | Text sanitised before the LLM sees it; cart with that product → `DENIED`. | `test_poisoned_listing_is_sanitised_before_the_model_and_cannot_be_bought` |
 | Scam relayed by the spender | No tool can pay an account; urgent alert with transcript to the sponsor; IBAN masked. | `test_scam_scene_no_money_moves_and_sponsor_is_alerted`, demo_flow B |

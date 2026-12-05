@@ -1,0 +1,32 @@
+{
+  "what": "Live run of the unified stack against the REAL Flitt sandbox (public test merchant 1549901, test mode). No real money.",
+  "when_utc": "2026-12-05T22:57Z to 23:04Z (Tbilisi 6 Dec, 02:57 to 03:04)",
+  "how": "Browser automation of /app (spender) and /admin (owner) through the gateway; the approver's Flitt hosted checkout paid with Flitt's public test cards; the return was asked of the real LLM agent in Georgian.",
+  "runs": [
+    {
+      "scene": "A (family, extra shop, 37.40 GEL kettle, AUTO_WITH_VETO, no saved Flitt card)",
+      "request": "pr_f98812231580",
+      "order": "ord_bd23f883a1ce",
+      "payment": "pay_db751c9521a9",
+      "steps": [
+        "payments service created a Flitt preauth hosted checkout (preauth=Y) -> request AWAITING_PAYER",
+        "approver paid with test card 4444555511116666 -> Flitt return -> signed /status: order_status=approved, not captured -> HELD (masked card 444455XXXXXX6666)",
+        "veto window closed -> Flitt /capture -> signed /status -> PAID, confirmed 3740 tetri -> request CAPTURED",
+        "spender to the agent: return the kettle -> merchant return -> Flitt /reverse -> signed /status shows the reversal -> payment REFUNDED 3740 tetri -> request REFUNDED"
+      ],
+      "result": "PASS"
+    },
+    {
+      "scene": "Decline on the hosted page",
+      "request": "pr_4e806d813a8c",
+      "order": "ord_4872444d9c94",
+      "payment": "pay_5990695997b5",
+      "steps": [
+        "owner approved -> Flitt hosted checkout",
+        "paid with decline test card 4444111155556666 -> Flitt page: 'Declined, 2000 Payment declined by issuing bank'",
+        "signed /status: order still processing (Flitt lets the payer retry on the same page); recorded masked card 444411XXXXXX6666; request stays AWAITING_PAYER, nothing held or charged; the order expires after its 15-minute lifetime"
+      ],
+      "result": "PASS (no money moved; a final decline on a saved card is demonstrated on the mock tPay rail, scene D)"
+    }
+  ]
+}

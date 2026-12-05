@@ -1,18 +1,20 @@
 # Architecture
 
-Six processes, each with its own state. The **control service** is the only component that can authorise
+Eight processes, each with its own state. The **control service** is the only component that can authorise
 money, and it contains no LLM. The agent proposes; control decides; the merchant charges only with a mandate
-control signed; the bank is a mock with TBC tPay's real API shape.
+control signed; the **payments service** is the only code that talks to a bank: the real Flitt sandbox, or a
+mock with TBC tPay's real API shape. The browser talks only to the **gateway**.
 
 ## Components
 
 ```mermaid
 flowchart TB
     subgraph People
-        SP["Spender UI<br/>(chat, Georgian)"]
-        AP["Approver phone UI<br/>(approve / reject / veto,<br/>tPay page, alerts)"]
-        SO["Sponsor UI<br/>(budgets, rules, ledger, audit)"]
+        SP["/app: spender<br/>(chat, voice, photos)"]
+        AP["/admin: owner / approver<br/>(approve, suggest, veto,<br/>rules, standing list, pause)"]
+        SO["/console, /lab<br/>(audit chain, demo panel)"]
     end
+    GW["Gateway :8000<br/>sessions + CSRF,<br/>header stripping"]
 
     subgraph AgentSide["Agent side (LLM)"]
         AG["Shopping agent :8004<br/>LLM + tool calling<br/>MCP hub, KA prompts"]
@@ -25,23 +27,27 @@ flowchart TB
     end
 
     subgraph Commerce
-        MG["Merchant gateway :8003<br/>UCP-style MCP per shop<br/>signed carts, orders, returns,<br/>only tPay client"]
+        MG["Merchants :8003<br/>UCP-style MCP per shop<br/>signed carts, orders, returns"]
+        PY["Payments :8006<br/>rails, saved cards,<br/>UNKNOWN reconciliation"]
+        FL["Flitt sandbox (REAL)<br/>preauth, capture, reverse"]
         TB["MOCK TBC tPay :8001<br/>same paths and fields as tPay,<br/>checkout page, admin"]
     end
 
-    SP -- "SSE chat" --> AG
+    SP & AP & SO --> GW
+    GW -- "chat (SSE), voice" --> AG
+    GW -- "REST, signed member identity" --> CT
     AG <--> LLM
     AG -- "MCP: allowance, propose_payment,<br/>payment_status, report_suspicious" --> CT
     AG -- "MCP: search, product, checkout,<br/>complete, order, return" --> MG
     CT -- "fetch signed cart, capture / void<br/>(HMAC service auth)" --> MG
     MG -- "consume mandate, order events<br/>(HMAC service auth)" --> CT
-    MG -- "REST (tPay shape)" --> TB
-    TB -- "callback {PaymentId}<br/>(verified with GET)" --> MG
+    MG -- "hold / capture / void / refund<br/>(HMAC service auth)" --> PY
+    PY -- "signed REST" --> FL
+    PY -- "REST (tPay shape)" --> TB
+    FL & TB -- "callback (verified by status / GET)" --> PY
+    PY -- "payment events" --> MG
     CT -- "alerts" --> NT
-    NT -- "SSE" --> AP
-    CT -- "SSE events, REST" --> AP
-    CT -- "REST" --> SO
-    AP -. "iframe: mock checkout page only" .-> TB
+    AP -. "hosted checkout page only" .-> FL
 ```
 
 Notes on the arrows:
@@ -90,6 +96,9 @@ sequenceDiagram
     C-->>A: event: CAPTURED
     A->>S: "ordered, paid, arrives tomorrow"
 ```
+
+Shown on the mock tPay rail. Bank calls are made by the payments service on the merchant's behalf; on the
+Flitt rail the same steps are a signed preauth, a signed `/status` check and `/capture`.
 
 For small purchases (`AUTO_WITH_VETO`) the mandate says `capture_mode=deferred`: the hold stays at
 `WaitingConfirm` until the veto window closes, then control tells the merchant to capture (or void on veto).
