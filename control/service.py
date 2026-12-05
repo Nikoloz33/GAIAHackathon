@@ -257,12 +257,12 @@ class ControlService:
         rules = []
         for r in p.approval_rules:
             if r.then == "AUTO_WITH_VETO":
-                rules.append(f"{r.if_}: ავტომატურად (დამტკიცებულს შეუძლია გაუქმება {r.veto_window_minutes} წუთში)")
+                rules.append(f"{r.if_}: ავტომატურად (დამმტკიცებელს შეუძლია გააუქმოს {r.veto_window_minutes} წუთში)")
             elif r.then == "AUTO":
                 rules.append(f"{r.if_}: ავტომატურად")
             elif r.then == "APPROVE":
                 names = ", ".join(self.name(x) for x in ap.resolve(r.approvers, self.members(org["org_id"]), exclude=member["member_id"]))
-                rules.append(f"{r.if_}: საჭიროა დადასტურება ({r.quorum}) — {names}")
+                rules.append(f"{r.if_}: საჭიროა {r.quorum} დადასტურება ({names})")
             else:
                 rules.append(f"{r.if_}: აკრძალულია")
         remaining = p.budget.amount - usage["used"]
@@ -455,6 +455,8 @@ class ControlService:
             if req.get("capture_mode") == "deferred":
                 out["veto_window_minutes"] = round(req.get("veto_window_seconds", 0) / 60, 1)
             out["next_step"] = f"Call {req['merchant_id']}__complete_checkout with cart_id={req['cart_id']} and payment_mandate_id."
+            if req.get("votes"):
+                out["approved_by"] = [self.name(v["member_id"]) for v in req["votes"] if v["vote"] == "approve"]
         elif state == "PENDING_APPROVAL":
             approved = [v["member_id"] for v in req.get("votes", []) if v["vote"] == "approve"]
             out.update(approvers=[self.name(x) for x in req.get("eligible", [])], quorum=req.get("quorum"),
@@ -563,7 +565,7 @@ class ControlService:
             if req.get("capture_mode") == "deferred":
                 for v in req.get("vetoers", []):
                     self._notify(v, "ახალი შენაძენი", f"{self.name(req['member_id'])}: {self._items_text(req)}, {fmt_gel(req['total'])}, "
-                                 f"{req['merchant_id']}. გავაუქმოთ {round(req.get('veto_window_seconds', 0) / 60)} წუთში?",
+                                 f"{self._shop(req['merchant_id'])}. გავაუქმოთ {round(req.get('veto_window_seconds', 0) / 60)} წუთში?",
                                  data={"kind": "veto_window", "request_id": req["request_id"], "actions": ["veto"], "veto_deadline": extra["veto_deadline"]})
             if req.get("veto_requested"):
                 await self.merchants.void(req["merchant_id"], ev["order_id"])
@@ -573,20 +575,20 @@ class ControlService:
             self._notify_org(req, "შენაძენი დასრულდა", f"{self.name(req['member_id'])}: {self._items_text(req)}, {fmt_gel(req['total'])} — გადახდა დადასტურდა.")
         elif kind == "FAILED" and st in ("EXECUTING", "AWAITING_PAYER"):
             self._transition(req, "FAILED", actor, result_code=ev.get("result_code"), **extra)
-            self._notify_org(req, "ბარათმა უარი თქვა", f"{req['merchant_id']}: გადახდა უარყოფილია ({ev.get('result_code')}). გთხოვთ, განაახლოთ ბარათი.",
+            self._notify_org(req, "ბარათმა უარი თქვა", f"{self._shop(req['merchant_id'])}: გადახდა უარყოფილია ({ev.get('result_code')}). გთხოვთ, განაახლოთ ბარათი.",
                              severity="warning", data={"kind": "card_declined", "request_id": req["request_id"], "result_code": ev.get("result_code")})
         elif kind == "VOIDED" and st in ("HELD", "EXECUTING"):
             self._transition(req, "VOIDED", actor, **extra)
         elif kind == "AWAITING_PAYER" and st == "EXECUTING":
             self._transition(req, "AWAITING_PAYER", actor, approval_url=ev.get("approval_url"), **extra)
-            self._notify_org(req, "საჭიროა გადახდა tPay-ზე", f"{req['merchant_id']}-ზე შენახული ბარათი არ არის. გადაიხადეთ {fmt_gel(req['total'])} tPay-ის გვერდზე.",
+            self._notify_org(req, "საჭიროა გადახდა tPay-ზე", f"{self._shop(req['merchant_id'])}-ზე შენახული ბარათი არ არის. გადაიხადეთ {fmt_gel(req['total'])} tPay-ის გვერდზე.",
                              data={"kind": "pay_on_tpay", "request_id": req["request_id"], "approval_url": ev.get("approval_url")})
         elif kind in ("PARTIALLY_REFUNDED", "REFUNDED") and st in ("CAPTURED", "PARTIALLY_REFUNDED"):
             returned = int(ev.get("returned_tetri") or 0)
             delta = returned - int(req.get("refunded_tetri") or 0)
             self.ledger.refund(req, ev["event_id"], delta)
             self._transition(req, kind, actor, refunded_tetri=returned, **extra)
-            self._notify_org(req, "თანხა დაბრუნდა", f"{req['merchant_id']}: დაბრუნდა {fmt_gel(delta)}.")
+            self._notify_org(req, "თანხა დაბრუნდა", f"{self._shop(req['merchant_id'])}: დაბრუნდა {fmt_gel(delta)}.")
         else:
             self.audit.append(actor, "merchant.event_ignored", {"event": kind, "state": st}, org_id=req["org_id"], request_id=req["request_id"])
         return {"ok": True}
@@ -658,6 +660,10 @@ class ControlService:
         await self._apply_decision(req, d, member, org)
 
     # ================= notifications =================
+    def _shop(self, merchant_id: str) -> str:
+        reg = self.store.get("registry", merchant_id)
+        return (reg or {}).get("name_ka") or merchant_id
+
     def _items_text(self, req: dict) -> str:
         return ", ".join(f"{i['title_ka']} ×{i['qty']}" for i in req["cart"].get("items", []))
 
@@ -683,7 +689,7 @@ class ControlService:
     def _notify_approval_request(self, req: dict, approver_id: str) -> None:
         why = "; ".join(r["text_ka"] for r in req.get("reasons", []) if r["kind"] in ("limit", "soft", "info"))
         self._notify(approver_id, "საჭიროა თქვენი დადასტურება",
-                     f"{self.name(req['member_id'])}: {self._items_text(req)} — {fmt_gel(req['total'])}, {req['merchant_id']}",
+                     f"{self.name(req['member_id'])}: {self._items_text(req)}, {fmt_gel(req['total'])}, {self._shop(req['merchant_id'])}",
                      data={"kind": "approval_request", "request_id": req["request_id"], "actions": ["approve", "reject"],
                            "spender_words": req.get("spender_words"), "agent_reasoning": req.get("justification"), "why": why,
                            "quorum": req.get("quorum"), "deadline": req.get("approval_deadline")})

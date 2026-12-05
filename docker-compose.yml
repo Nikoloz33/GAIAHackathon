@@ -1,0 +1,54 @@
+# docker compose up  ->  UI on http://localhost:5173 (demo data is seeded by the `seed` job).
+# Secrets come from .env (copy .env.example). Untested in the build environment (no Docker there);
+# the tested path is `uv run python -m scripts.dev up`.
+x-svc: &svc
+  build: .
+  env_file: .env
+  environment: &urls
+    TBC_BASE_URL: http://mock_tbc:8001
+    TBC_PUBLIC_URL: http://localhost:8001
+    CONTROL_URL: http://control:8002
+    MERCHANTS_URL: http://merchants:8003
+    AGENT_URL: http://agent:8004
+    NOTIFIER_URL: http://notifier:8005
+    DATA_DIR: /data
+    KEYS_DIR: /data/keys
+  volumes: [state:/data]
+
+services:
+  mock_tbc:
+    <<: *svc
+    command: uvicorn mock_tbc.app:app --host 0.0.0.0 --port 8001
+    ports: ["8001:8001"]   # its checkout page is opened by the approver's browser (iframe)
+  notifier:
+    <<: *svc
+    command: uvicorn notifier.app:app --host 0.0.0.0 --port 8005
+  merchants:
+    <<: *svc
+    command: uvicorn merchants.app:app --host 0.0.0.0 --port 8003
+    depends_on: [mock_tbc]
+  control:
+    <<: *svc
+    command: uvicorn control.app:app --host 0.0.0.0 --port 8002
+    depends_on: [merchants, notifier]
+  agent:
+    <<: *svc
+    command: uvicorn agent.app:app --host 0.0.0.0 --port 8004
+    depends_on: [control]
+  seed:
+    <<: *svc
+    restart: on-failure
+    command: python -c "import httpx,time; time.sleep(3); r=httpx.post('http://control:8002/v1/demo/reset',timeout=30); r.raise_for_status(); print(r.json())"
+    depends_on: [control, agent]
+  ui:
+    image: node:22-slim
+    working_dir: /ui
+    command: sh -c "npm ci && npx vite --host 0.0.0.0 --port 5173"
+    environment: *urls
+    volumes: ["./ui:/ui", "ui_modules:/ui/node_modules"]
+    ports: ["5173:5173"]
+    depends_on: [agent]
+
+volumes:
+  state:
+  ui_modules:

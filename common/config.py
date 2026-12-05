@@ -26,6 +26,8 @@ class Settings(BaseSettings):
 
     # Service URLs
     tbc_base_url: str = "http://localhost:8001"
+    # Optional: how the BROWSER reaches mock tPay (checkout links), when it differs from tbc_base_url (e.g. docker)
+    tbc_public_url: str | None = None
     control_url: str = "http://localhost:8002"
     merchants_url: str = "http://localhost:8003"
     agent_url: str = "http://localhost:8004"

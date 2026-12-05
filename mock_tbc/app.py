@@ -43,7 +43,7 @@ def create_app(*, api_key: str | None = None, client_secret: str | None = None, 
     api_key = api_key or s.tpay_api_key
     client_secret = client_secret or s.tpay_client_secret
     callback_delay = s.mock_callback_delay_seconds if callback_delay is None else callback_delay
-    public_base = (public_base or s.tbc_base_url).rstrip("/")
+    public_base = (public_base or s.tbc_public_url or s.tbc_base_url).rstrip("/")
     send = callback_sender or _http_callback
     bank = Bank()
     tasks: set[asyncio.Task] = set()
