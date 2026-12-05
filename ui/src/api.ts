@@ -4,7 +4,7 @@ export type Member = { member_id: string; org_id: string; display_name: string; 
 export type Org = { org_id: string; name: string; name_en?: string; kind?: string; merchants: string[]; members: Member[] }
 export type AgentEvent = { type: string; [k: string]: any }
 
-export const SHOP_NAMES: Record<string, string> = { zoommer: 'ზუმერი', alta: 'ალტა', dressup: 'დრესაპი' }
+export const SHOP_NAMES: Record<string, string> = { zoommer: 'ზუმერი', extra: 'ექსტრა', dressup: 'დრესაპი', alta: 'ალტა' }
 
 async function j<T>(res: Response): Promise<T> {
   if (!res.ok) {

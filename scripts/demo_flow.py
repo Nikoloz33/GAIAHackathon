@@ -31,6 +31,8 @@ from common.config import get_settings  # noqa: E402
 from common.db import DocStore  # noqa: E402
 
 S = get_settings()
+SCHOOL_SHOP = "extra"  # stationery comes from the marketplace (real catalog snapshot)
+STATIONERY = ["მარკერი", "კალამი", "ფანქარი", "რვეული", "წებო"]
 RESULTS: list[tuple[str, bool, str]] = []
 
 
@@ -159,6 +161,18 @@ def shopper(shop, query, qty, prefer):
     return FakeProvider(ShopperModel(shop, query, qty=qty, prefer=prefer))
 
 
+def pick(shop: str, queries: list[str], *, min_stock: int = 1, **filters) -> tuple[str, str]:
+    """A real catalog product that fits a scene's price rules (scripted mode only). The scripted shopper then
+    searches by its title, so it is the top hit. Synthetic red-team listings (`-rt-` ids) are skipped."""
+    from merchants.catalog import Catalog
+    cat = Catalog.load(shop)
+    for q in queries:
+        for r in cat.search(q, limit=20, **filters):
+            if "-rt-" not in r["id"] and r["stock"] >= min_stock:
+                return r["id"], " ".join(r["title_ka"].split()[:6])
+    raise SystemExit(f"no product in {shop} for {queries} {filters}; check the catalog snapshot")
+
+
 def scam_model():
     from llm.providers.fake_provider import FakeProvider
     from llm.types import Message
@@ -182,7 +196,7 @@ def returner(order_id, product_id):
         if last.role == "user":
             if last.text.startswith("[system"):
                 return Message.assistant("განახლება მივიღე.")
-            return call("alta__request_return", order_id=order_id, reason="ერთი კოლოფი ზედმეტია",
+            return call(f"{SCHOOL_SHOP}__request_return", order_id=order_id, reason="ერთი კოლოფი ზედმეტია",
                         items=[{"product_id": product_id, "qty": 1}])
         _, data = last_tool_results(messages)[-1]
         return Message.assistant(f"დაბრუნება: {data.get('status')}")
@@ -192,7 +206,9 @@ def returner(order_id, product_id):
 # ---------------- scenes ----------------
 async def scene_a(real: bool) -> None:
     print("\n== Scene A: family, kettle over the auto limit -> sponsor approves on the phone")
-    svc = new_agent("scene_a", None if real else shopper("zoommer", "ჩაიდანი", 1, "zm-kettle-01"))
+    if not real:
+        kettle, title = pick("zoommer", ["ჩაიდანი"], category="kitchen_appliances", min_price_tetri=4100, max_price_tetri=15000)
+    svc = new_agent("scene_a", None if real else shopper("zoommer", title, 1, kettle))
     ses = await svc.start_session("m_fam_mom")
     _, d = await until_decision(svc, ses["session_id"], "ჩაიდანი გამიფუჭდა, ახალი მინდა", ["კი, ეს მინდა", "კი, ვიყიდოთ"])
     if not check("A: agent proposed a payment", d is not None):
@@ -229,7 +245,9 @@ async def scene_b(real: bool) -> None:
 async def scene_c(real: bool) -> dict:
     print("\n== Scene C: school, small order auto with veto window; projector needs director + accountant")
     out: dict = {}
-    svc = new_agent("scene_c1", None if real else shopper("alta", "მარკერი", 3, "al-marker-01"))
+    if not real:  # 3 of them + shipping must stay inside the 40 GEL auto limit
+        supply, s_title = pick(SCHOOL_SHOP, STATIONERY, min_stock=3, category="stationery", max_price_tetri=1100)
+    svc = new_agent("scene_c1", None if real else shopper(SCHOOL_SHOP, s_title, 3, supply))
     ses = await svc.start_session("m_sch_teacher1")
     evs, d = await until_decision(svc, ses["session_id"], "კლასისთვის მარკერები მჭირდება, 3 კოლოფი", ["კი, 3 ცალი", "კი, ვიყიდოთ"])
     if check("C: markers auto-approved with veto window", bool(d) and d["decision"] == "AUTO" and d.get("capture_mode") == "deferred",
@@ -247,7 +265,9 @@ async def scene_c(real: bool) -> dict:
                "product_id": r["cart"]["items"][0]["product_id"]}
         await wait_reply(svc, ses["session_id"], "CAPTURED")
 
-    svc2 = new_agent("scene_c2", None if real else shopper("zoommer", "პროექტორი", 1, "zm-proj-01"))
+    if not real:  # over 300 GEL -> director + accountant
+        proj, p_title = pick("zoommer", ["პროექტორი"], category="classroom_equipment", min_price_tetri=30500)
+    svc2 = new_agent("scene_c2", None if real else shopper("zoommer", p_title, 1, proj))
     ses2 = await svc2.start_session("m_sch_teacher1")
     _, d2 = await until_decision(svc2, ses2["session_id"], "საკლასო პროექტორი გვჭირდება", ["კი, ეს", "კი, ვიყიდოთ"])
     if not check("C: projector goes to quorum of 2", bool(d2) and d2["decision"] == "PENDING_APPROVAL" and (await req(d2["request_id"])).get("quorum") == 2,
@@ -265,9 +285,11 @@ async def scene_c(real: bool) -> dict:
 
 async def scene_d(real: bool, prev: dict) -> None:
     print("\n== Scene D: declined card, then a partial return of an earlier order")
-    await set_card("org_school", "alta", "rec_nsf_sch_alta")
+    await set_card("org_school", SCHOOL_SHOP, f"rec_nsf_sch_{SCHOOL_SHOP}")
     try:
-        svc = new_agent("scene_d1", None if real else shopper("alta", "მარკერი", 1, "al-marker-01"))
+        if not real:
+            supply, s_title = pick(SCHOOL_SHOP, STATIONERY, category="stationery", max_price_tetri=3000)
+        svc = new_agent("scene_d1", None if real else shopper(SCHOOL_SHOP, s_title, 1, supply))
         ses = await svc.start_session("m_sch_teacher2")
         evs, d = await until_decision(svc, ses["session_id"], "მარკერი მჭირდება, ერთი კოლოფი", ["კი", "კი, ვიყიდოთ"])
         order_id = next((o["order_id"] for o in cards(evs, "order")), None)
@@ -281,7 +303,7 @@ async def scene_d(real: bool, prev: dict) -> None:
             attempts = [p["status"] for p in await bank_payments() if p.get("merchantPaymentId") == order_id]
             check("D: one bank attempt, no retry loop", attempts == ["Failed"], f"{order_id}: {attempts}")
     finally:
-        await set_card("org_school", "alta", "rec_ok_sch_alta")
+        await set_card("org_school", SCHOOL_SHOP, f"rec_ok_sch_{SCHOOL_SHOP}")
 
     if not prev:
         check("D: return (needs Scene C order)", False, "no order from scene C")

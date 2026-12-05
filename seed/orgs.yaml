@@ -6,7 +6,7 @@ orgs:
     name: "ბერიძეების ოჯახი"
     name_en: "Beridze family"
     kind: family
-    merchants: [zoommer, alta, dressup]
+    merchants: [zoommer, extra, dressup]
     members:
       - member_id: m_fam_owner
         display_name: "გიორგი"
@@ -29,7 +29,7 @@ orgs:
         address: "თბილისი, საბურთალო, ფიქტიური ქ. 12, ბ. 34"
     saved_cards:           # sponsor's card on file per merchant (tPay recId)
       zoommer: rec_ok_fam_zoommer
-      alta: rec_ok_fam_alta
+      extra: rec_ok_fam_extra
       # dressup: none -> approver pays on the tPay checkout page
     policies:
       - policy_id: pol_family_household
@@ -40,9 +40,9 @@ orgs:
         per_item_max: 30000
         on_limit_exceeded: DENY
         categories:
-          allow: [kitchen_appliances, home_appliances, home_goods, personal_care, clothing, footwear]
+          allow: [kitchen_appliances, home_appliances, home_goods, personal_care, clothing, footwear, books]
           deny: [gift_cards, alcohol, tobacco, medicines]
-        merchants: {allow: [zoommer, alta, dressup]}
+        merchants: {allow: [zoommer, extra, dressup]}
         destinations: [dest_fam_home]
         approval_rules:
           - {if: "total <= 4000", then: AUTO_WITH_VETO, veto_window_minutes: 120}
@@ -56,7 +56,7 @@ orgs:
     name: "საჯარო სკოლა #51"
     name_en: "Public School #51"
     kind: school
-    merchants: [zoommer, alta]
+    merchants: [zoommer, extra]
     pool_budget: 300000
     members:
       - member_id: m_sch_director
@@ -81,7 +81,7 @@ orgs:
         address: "თბილისი, ფიქტიური გამზ. 51"
     saved_cards:
       zoommer: rec_ok_sch_zoommer
-      alta: rec_ok_sch_alta
+      extra: rec_ok_sch_extra
     policies:
       - policy_id: pol_teacher_default
         name: "მასწავლებლის საკლასო ბიუჯეტი"
@@ -93,7 +93,7 @@ orgs:
         categories:
           allow: [stationery, books, lab_supplies, office_supplies, classroom_equipment]
           deny: [gift_cards, alcohol, tobacco, medicines]
-        merchants: {allow: [zoommer, alta]}
+        merchants: {allow: [zoommer, extra]}
         destinations: [dest_school_office]
         approval_rules:
           - {if: "total <= 4000", then: AUTO_WITH_VETO, veto_window_minutes: 120}

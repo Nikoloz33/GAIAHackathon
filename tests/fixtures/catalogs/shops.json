@@ -1,0 +1,8 @@
+{
+ "note": "SYNTHETIC test world (frozen). Real snapshots live in merchants/catalogs/.",
+ "shops": {
+  "zoommer": {"name": "Zoommer", "name_ka": "ზუმერი"},
+  "alta": {"name": "Alta", "name_ka": "ალტა"},
+  "dressup": {"name": "Dressup", "name_ka": "დრესაპი"}
+ }
+}

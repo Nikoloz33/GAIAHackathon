@@ -59,6 +59,9 @@ class MerchantService:
                         in_stock: bool = True) -> list[dict[str, Any]]:
         return self.catalog.search(query, category=category, max_price_tetri=max_price_tetri, in_stock=in_stock)
 
+    def search_page(self, query: str, **filters: Any) -> dict[str, Any]:
+        return self.catalog.search_page(query, **filters)
+
     def get_product(self, product_id: str) -> dict[str, Any]:
         p = self.catalog.get(product_id)
         if not p:

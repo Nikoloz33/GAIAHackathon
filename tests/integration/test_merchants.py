@@ -303,5 +303,6 @@ async def test_mcp_server_exposes_ucp_style_tools(world):
     async with Client(srv) as c:
         names = {t.name for t in (await c.list_tools()).tools}
         bad = await c.call_tool("create_checkout", {"items": [{"product_id": "zm-kettle-01", "qty": 1}], "destination_ref": "Rustaveli 5"})
-    assert names == {"search_products", "get_product", "create_checkout", "update_checkout", "complete_checkout", "get_order", "request_return"}
+    assert names == {"search_products", "list_categories", "get_product", "create_checkout", "update_checkout", "complete_checkout",
+                     "get_order", "request_return"}
     assert bad.is_error and "locked destination" in bad.content[0].text  # business errors reach the model

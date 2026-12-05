@@ -8,11 +8,9 @@ import yaml
 
 from .service import ControlService
 
-SEED_FILE = Path(__file__).resolve().parent.parent / "seed" / "orgs.yaml"
-
-
-def load_seed(path: Path = SEED_FILE) -> dict[str, Any]:
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+def load_seed(path: Path | None = None) -> dict[str, Any]:
+    from common.config import get_settings
+    return yaml.safe_load((path or get_settings().seed_path).read_text(encoding="utf-8"))
 
 
 def seed(svc: ControlService, data: dict[str, Any], registry: list[dict[str, Any]]) -> dict[str, Any]:

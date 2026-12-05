@@ -1,6 +1,6 @@
 """Generate SYNTHETIC development catalogs (clearly labelled) until real snapshots are collected.
 
-Real snapshots (CLAUDE.md §7.11) replace merchants/<shop>/catalog.json with the same schema.
+Writes the frozen test world into tests/fixtures/catalogs/. Real snapshots live in merchants/catalogs/.
 Brand names here are fictional. Prices are illustrative, not real shop prices.
 
     uv run python -m merchants.tools.make_dev_fixture
@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent.parent
+BASE = Path(__file__).resolve().parent.parent.parent / "tests" / "fixtures" / "catalogs"
 SNAP = "SYNTHETIC-DEV-FIXTURE"
 
 # (id, title_ka, title_en, category, price_tetri, stock, delivery_days, tags, description_ka, attributes)

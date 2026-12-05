@@ -1,0 +1,8 @@
+{
+ "note": "Real public catalog snapshots (merchants/tools/snapshot). Unofficial; not affiliated with these shops. Checkout is simulated.",
+ "shops": {
+  "zoommer": {"name": "Zoommer", "name_ka": "ზუმერი", "site": "https://zoommer.ge"},
+  "extra": {"name": "Extra", "name_ka": "ექსტრა", "site": "https://extra.ge"},
+  "dressup": {"name": "Dressup", "name_ka": "დრესაპი", "site": "https://dressup.ge"}
+ }
+}

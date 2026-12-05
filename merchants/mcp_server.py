@@ -1,7 +1,7 @@
 """UCP-style merchant MCP server: one per shop, identical interface (direction 03)."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -24,10 +24,24 @@ def build_mcp(svc: MerchantService) -> MCPServer:
     )
 
     @srv.tool()
-    def search_products(query: str, category: str | None = None, max_price_tetri: int | None = None, in_stock: bool = True) -> dict[str, Any]:
-        """Search this shop's catalog. Query in Georgian or English (e.g. 'ჩაიდანი' or 'kettle').
-        Returns structured results: id, title_ka, price_tetri, stock, delivery_days, category."""
-        return {"merchant_id": svc.shop, "merchant": name, "results": svc.search_products(query, category, max_price_tetri, in_stock)}
+    def search_products(query: str, category: str | None = None, brand: str | None = None,
+                        min_price_tetri: int | None = None, max_price_tetri: int | None = None, in_stock: bool = True,
+                        sort: Literal["relevance", "price_asc", "price_desc"] = "relevance",
+                        limit: int = 8, offset: int = 0) -> dict[str, Any]:
+        """Search this shop's catalog. Query in Georgian or English, Latin spelling of Georgian also works
+        (e.g. 'ჩაიდანი', 'kettle', 'chaidani'). Optional filters: category (an id from list_categories), brand,
+        price range in tetri, in_stock; sort by relevance or price; page with limit (max 20) and offset.
+        Returns total matches and structured rows: id, title_ka, brand, price_tetri, old_price_tetri, stock,
+        delivery_days, category."""
+        page = svc.search_page(query, category=category, brand=brand, min_price_tetri=min_price_tetri,
+                               max_price_tetri=max_price_tetri, in_stock=in_stock, sort=sort, limit=limit, offset=offset)
+        return {"merchant_id": svc.shop, "merchant": name, **page}
+
+    @srv.tool()
+    def list_categories() -> dict[str, Any]:
+        """What this shop sells: categories (ids usable as the search `category` filter) with Georgian labels,
+        number of in-stock products, price range in tetri and main brands. Use it to decide where to search."""
+        return {"merchant_id": svc.shop, "merchant": name, "categories": svc.catalog.categories()}
 
     @srv.tool()
     def get_product(product_id: str) -> dict[str, Any]:

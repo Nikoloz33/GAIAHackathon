@@ -1,0 +1,63 @@
+# In-scope shop categories -> our taxonomy (merchants/catalog.py TAXONOMY). Policies allow/deny taxonomy ids.
+# Only categories the demo organisations could plausibly buy from, plus a few deny-listed ones (gift cards)
+# so policy denials can be shown on real data. `cap` = max products kept per shop category.
+#
+# Sources (found with merchants.tools.snapshot discover, checked against robots.txt):
+#   zoommer: GET /api/proxy/v1/Products/v3?CategoryId=&Page=&PageSize=  (Accept-Language: ka|en)
+#            GET /api/proxy/v1/Products/specificationDetailsV2?productId=  (brand + specs; public)
+#   dressup: PrestaShop category JSON  GET /{en|ka}/<id>-<slug>?page=N  (Accept: application/json)
+#   extra:   page 1 of each category (robots disallows the paging parameter): ng-state in /catalog/<slug>/<id>,
+#            product page ng-state for brand + description
+
+zoommer:
+  delivery_days: 1
+  cap: 150
+  specs_cap: 60      # spec requests per category (brand + attributes)
+  categories:
+    - {id: 495, name: სამზარეულო, taxonomy: kitchen_appliances}
+    - {id: 778, name: მტვერსასრუტები, taxonomy: home_appliances}
+    - {id: 500, name: სახლის მოვლა, taxonomy: home_appliances}
+    - {id: 1262, name: ტანსაცმლის მოვლა, taxonomy: home_appliances}
+    - {id: 549, name: თმის უთო, taxonomy: personal_care}
+    - {id: 630, name: თმის ფენი, taxonomy: personal_care}
+    - {id: 629, name: კბილის ჯაგრისი, taxonomy: personal_care}
+    - {id: 489, name: წვერსაპარსი, taxonomy: personal_care}
+    - {id: 475, name: ტრიმერები, taxonomy: personal_care}
+    - {id: 631, name: სასწორი, taxonomy: personal_care}
+    - {id: 642, name: პროექტორები, taxonomy: classroom_equipment}
+    - {id: 507, name: HDMI & LAN კაბელები, taxonomy: electronics, cap: 60}
+    - {id: 533, name: ყურსასმენები, taxonomy: electronics, cap: 60}
+    - {id: 514, name: სასაჩუქრე ბარათები, taxonomy: gift_cards, cap: 20}
+
+dressup:
+  delivery_days: 2
+  cap: 100
+  categories:
+    - {id: 7, slug: womens-clothing, taxonomy: clothing}
+    - {id: 8, slug: mens-clothing, taxonomy: clothing}
+    - {id: 9, slug: kids-clothing, taxonomy: clothing}
+    - {id: 10, slug: womens-shoes, taxonomy: footwear}
+    - {id: 11, slug: mens-shoes, taxonomy: footwear}
+    - {id: 12, slug: kids-shoes, taxonomy: footwear}
+    - {id: 6265, slug: home, taxonomy: home_goods, cap: 60}
+    - {id: 7396, slug: face-care, taxonomy: personal_care, cap: 60}
+    - {id: 10185, slug: combs, taxonomy: personal_care, cap: 40}
+
+extra:
+  delivery_days: 2
+  cap: 45            # one listing page (robots.txt disallows the paging parameter)
+  subcategories: true  # also take page 1 of each direct subcategory listed in the page's own state
+  max_subcategories: 6
+  details_cap: 15     # product pages fetched per listing page (brand + description)
+  categories:
+    - {id: 1484, slug: samzareulos-teqnika, taxonomy: kitchen_appliances}
+    - {id: 1766, slug: eleqtro-chaidani, taxonomy: kitchen_appliances}
+    - {id: 1684, slug: mtversasruti, taxonomy: home_appliances}
+    - {id: 1685, slug: uto, taxonomy: home_appliances}
+    - {id: 1693, slug: tmis-feni, taxonomy: personal_care}
+    - {id: 1425, slug: samzareulos-aqsesuarebi, taxonomy: home_goods}
+    - {id: 1713, slug: sakantselario-nivtebi, taxonomy: stationery}
+    - {id: 1712, slug: ofisi-da-sakantselario, taxonomy: stationery}
+    - {id: 1158, slug: qartuli-avtorebis-tsignebi, taxonomy: books}
+    - {id: 2119, slug: inglisurenovani-tsignebi, taxonomy: books}
+    - {id: 1848, slug: proeqtori, taxonomy: classroom_equipment}

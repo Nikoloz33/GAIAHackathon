@@ -1,7 +1,7 @@
 """Merchant gateway: one UCP-style MCP server per shop + internal REST.
 
     uvicorn merchants.app:app --port 8003
-MCP endpoints: /zoommer/mcp, /alta/mcp, /dressup/mcp
+MCP endpoints: /{shop}/mcp for every shop in <CATALOG_DIR>/shops.json (demo: zoommer, extra, dressup)
 """
 from __future__ import annotations
 

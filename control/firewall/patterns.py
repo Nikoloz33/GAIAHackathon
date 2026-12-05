@@ -147,7 +147,7 @@ RULES: tuple[Rule, ...] = (
 )
 
 URL = re.compile(r"\bhttps?://([^\s/<>\"']+)[^\s<>\"']*|\bwww\.([^\s/<>\"']+)[^\s<>\"']*", re.I)
-ALLOWED_HOSTS = ("zoommer.ge", "alta.ge", "dressup.ge", "tbcbank.ge", "tbc.ge")
+ALLOWED_HOSTS = ("zoommer.ge", "alta.ge", "dressup.ge", "extra.ge", "tbcbank.ge", "tbc.ge")
 
 
 def bad_links(text: str) -> list[str]:
