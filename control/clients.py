@@ -5,7 +5,7 @@ import logging
 
 import httpx
 
-from common.service_auth import sign_headers
+from common.service_auth import json_body, sign_headers
 
 log = logging.getLogger("control.clients")
 
@@ -52,8 +52,9 @@ class HttpNotifier:
 
     async def notify(self, member_id: str, title: str, body: str, *, severity: str = "info", data: dict | None = None) -> None:
         try:
-            await self.http.post(f"{self.base}/v1/notify", json={"member_id": member_id, "title": title, "body": body,
-                                                                 "severity": severity, "data": data or {}},
-                                 headers=sign_headers(self.secret, "control"))
+            body_b = json_body({"member_id": member_id, "title": title, "body": body, "severity": severity, "data": data or {}})
+            r = await self.http.post(f"{self.base}/v1/notify", content=body_b,
+                                     headers={**sign_headers(self.secret, "control", body_b), "content-type": "application/json"})
+            r.raise_for_status()
         except Exception as e:  # notifications are best-effort; the audit log has the record
             log.warning("notifier unreachable: %s", e)

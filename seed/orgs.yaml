@@ -18,6 +18,11 @@ orgs:
         roles: [spender]
         profile: {language: ka, tone: simple}
         note: "Mother, 71, Tbilisi"
+      - member_id: m_fam_backup
+        display_name: "ნინო"
+        roles: [viewer]
+        profile: {language: ka, tone: concise}
+        note: "Sibling in Tbilisi, backup approver (only asked if the owner does not answer in time)"
     destinations:
       - destination_id: dest_fam_home
         label: "დედის სახლი (საბურთალო)"
@@ -41,7 +46,8 @@ orgs:
         destinations: [dest_fam_home]
         approval_rules:
           - {if: "total <= 4000", then: AUTO_WITH_VETO, veto_window_minutes: 120}
-          - {if: "total > 4000", then: APPROVE, approvers: ["role:approver"], quorum: 1, timeout_minutes: 120}
+          - {if: "total > 4000", then: APPROVE, approvers: ["role:approver"], quorum: 1, timeout_minutes: 120,
+             escalate_to: [m_fam_backup]}
         velocity: {max_orders_per_day: 3}
         quiet_hours: {from: "23:00", to: "07:00", action: QUEUE}
         spender_profile: {language: ka, tone: simple, voice: false}

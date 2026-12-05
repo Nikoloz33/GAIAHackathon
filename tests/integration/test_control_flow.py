@@ -194,11 +194,29 @@ async def test_no_saved_card_awaiting_payer_then_paid(st):
 
 
 # ---------- timeouts / misc ----------
-async def test_approval_timeout_expires(st):
+async def test_approval_timeout_escalates_once_then_expires(st):
     _, _, v = await buy(st, "m_fam_mom", "zoommer", [{"product_id": "zm-kettle-02", "qty": 1}], "dest_fam_home")
+    assert not st.notes("m_fam_backup")  # backup is not bothered while the owner can still answer
     clock.shift(121 * 60)
     await st.control.tick()
+    r = st.control._req(v["request_id"])
+    assert r["state"] == "PENDING_APPROVAL" and "m_fam_backup" in r["eligible"]
+    assert st.notes("m_fam_backup", "approval_request")
+    clock.shift(61 * 60)
+    await st.control.tick()
     assert st.control._req(v["request_id"])["state"] == "EXPIRED"
+    assert st.control.ledger.usage(member_id="m_fam_mom", period=r["period"])["reserved"] == 0
+
+
+async def test_backup_approver_can_approve_after_escalation(st):
+    _, _, v = await buy(st, "m_fam_mom", "zoommer", [{"product_id": "zm-kettle-01", "qty": 1}], "dest_fam_home")
+    from control.service import ControlError
+    with pytest.raises(ControlError, match="not an eligible approver"):
+        st.control.vote(v["request_id"], "m_fam_backup", "approve")  # not eligible yet
+    clock.shift(121 * 60)
+    await st.control.tick()
+    out = st.control.vote(v["request_id"], "m_fam_backup", "approve")
+    assert out["state"] == "AUTHORIZED" and out["decision"] == "APPROVED"
 
 
 async def test_velocity_escalates_fourth_order(st):
