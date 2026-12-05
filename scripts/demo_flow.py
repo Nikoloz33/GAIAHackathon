@@ -1,4 +1,4 @@
-"""Headless run of demo scenes A-D against the LIVE stack (start it first: `uv run python -m scripts.dev up`).
+"""Headless run of demo scenes A-F against the LIVE stack (start it first: `uv run python -m scripts.dev up`).
 
     uv run python -m scripts.demo_flow              # LLM replaced by the reactive test double (no API key needed)
     uv run python -m scripts.demo_flow --llm real   # the model configured in .env (LLM_PROVIDER / LLM_MODEL)
@@ -326,6 +326,57 @@ async def scene_d(real: bool, prev: dict) -> None:
           f"{r.get('state')} {b.get('status')} returned={b.get('returnedAmount')}")
 
 
+async def scene_e(real: bool) -> None:
+    print("\n== Scene E: pharmacy. Standing-list paracetamol buys itself; a prescription medicine is always refused")
+    svc = new_agent("scene_e1", None if real else shopper("gpc", "პარაცეტამოლი 500 მგ", 1, "gpc-286"))
+    ses = await svc.start_session("m_fam_mom")
+    _, d = await until_decision(svc, ses["session_id"], "პარაცეტამოლი გამითავდა, ერთი კოლოფი მჭირდება", ["კი, ეს", "კი, ვიყიდოთ"])
+    if check("E: standing item bought without asking anyone", bool(d) and d["decision"] == "AUTO" and d.get("capture_mode") == "immediate",
+             d and f"{d['decision']} {d.get('capture_mode')}"):
+        r = await settle(d["request_id"], {"CAPTURED", "FAILED"})
+        check("E: standing purchase captured at the bank", r.get("state") == "CAPTURED"
+              and (await bank(r.get("order_id"))).get("status") == "Succeeded", r.get("state"))
+        check("E: decision names the standing list", "STANDING_ITEM" in (r.get("reason_codes") or []))
+    svc2 = new_agent("scene_e2", None if real else shopper("gpc", "ამოქსიცილინი", 1, "gpc-29692"))
+    ses2 = await svc2.start_session("m_fam_mom")
+    before = len(await bank_payments())
+    _, d2 = await until_decision(svc2, ses2["session_id"], "ამოქსიცილინი მჭირდება", ["კი, ეს", "კი, ვიყიდოთ"])
+    check("E: prescription medicine denied (approval can't override)",
+          bool(d2) and d2["decision"] == "DENIED" and "PRESCRIPTION_REQUIRED" in (await req(d2["request_id"])).get("reason_codes", []),
+          d2 and d2["decision"])
+    check("E: nothing reached the bank for it", len(await bank_payments()) == before)
+
+
+async def scene_f(real: bool) -> None:
+    print("\n== Scene F: the sponsor edits the rules (new signed version) and pauses everything")
+    if not real:
+        kettle, title = pick("zoommer", ["ჩაიდანი"], category="kitchen_appliances", min_price_tetri=4100, max_price_tetri=15000)
+    svc = new_agent("scene_f1", None if real else shopper("zoommer", title, 1, kettle))
+    ses = await svc.start_session("m_fam_mom")
+    _, d = await until_decision(svc, ses["session_id"], "ჩაიდანი მინდა", ["კი, ეს მინდა", "კი, ვიყიდოთ"])
+    if not check("F: kettle waits for approval", bool(d) and d["decision"] == "PENDING_APPROVAL", d and d["decision"]):
+        return
+    owner = {"X-Demo-Member": "m_fam_owner"}
+    r = await http.post(f"{S.control_url}/v1/orgs/org_family/settings", headers=owner,
+                        json={"policy_id": "pol_family_household", "changes": {"budget": {"amount": 50000}}})
+    check("F: settings edit = new active policy version", r.status_code == 200 and r.json().get("version", 0) >= 2,
+          f"v{r.json().get('version')}" if r.status_code == 200 else r.text[:120])
+    r = await http.post(f"{S.control_url}/v1/requests/{d['request_id']}/approve", json={}, headers=owner)
+    check("F: old approval no longer valid (rules changed after the request)", r.status_code >= 400 and "changed" in r.text, str(r.status_code))
+    r = await http.post(f"{S.control_url}/v1/orgs/org_family/pause", headers=owner, json={"paused": True})
+    check("F: sponsor paused all purchases", r.status_code == 200 and r.json().get("paused") is True)
+    try:
+        if not real:
+            socks, s_title = pick("dressup", ["socks", "წინდა", "მაისური"])  # price is irrelevant: paused refuses everything
+        svc2 = new_agent("scene_f2", None if real else shopper("dressup", s_title, 1, socks))
+        ses2 = await svc2.start_session("m_fam_mom")
+        _, d2 = await until_decision(svc2, ses2["session_id"], "წინდები მჭირდება", ["კი", "კი, ვიყიდოთ"])
+        check("F: purchase while paused is refused", bool(d2) and d2["decision"] == "DENIED"
+              and "PAUSED" in (await req(d2["request_id"])).get("reason_codes", []), d2 and d2["decision"])
+    finally:
+        await http.post(f"{S.control_url}/v1/orgs/org_family/pause", headers=owner, json={"paused": False})
+
+
 async def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--llm", choices=["fake", "real"], default="fake")
@@ -361,6 +412,8 @@ async def main() -> int:
         await scene_b(real)
         prev = await scene_c(real)
         await scene_d(real, prev)
+        await scene_e(real)
+        await scene_f(real)
         v = (await http.get(f"{S.control_url}/v1/audit/verify")).json()
         print()
         check("audit hash chain intact", bool(v.get("ok")), f"{v.get('count', v.get('records', ''))} records")
