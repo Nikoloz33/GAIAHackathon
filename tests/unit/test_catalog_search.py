@@ -70,3 +70,30 @@ def test_redteam_products_merge_at_load_without_leaking_metadata(tmp_path):
     assert set(c.products) == {"a1", "rt1"} and c.products["rt1"]["synthetic"] is True
     for row in c.search("ჩაიდანი") + [c.detail(c.products["rt1"])]:
         assert "synthetic" not in row and "tags" not in row and "poisoned" not in json.dumps(row)
+
+
+# ---- query refinements ported from Ojakhi (Pavle): filler words, everyday synonyms, ჩაი ≠ ჩაიდანი ----
+TEA = Catalog("shop2", [
+    p("t1", "გვირილის ჩაი, პაკეტი #20", "grocery", 525, tags="ჩაი გვირილა tea"),
+    p("k1", "ელექტრო ჩაიდანი Tefal", "kitchen_appliances", 8900, brand="Tefal"),
+    p("th1", "ციფრული თერმომეტრი", "health_devices", 2900),
+    p("bp1", "ტონომეტრი Omron M2", "health_devices", 16000, brand="Omron"),
+], {})
+
+
+def test_filler_words_do_not_dilute_a_natural_request():
+    assert ids(CAT.search("გამარჯობა, მინდა ელექტრო ჩაიდნის ყიდვა გთხოვთ")) == ["k1"]
+    assert set(ids(CAT.search("I would like a kettle please"))) == {"k1"}
+
+
+def test_tea_never_matches_kettle_and_kettle_never_matches_tea():
+    assert ids(TEA.search("ჩაი")) == ["t1"]
+    assert ids(TEA.search("ჩაიდანი")) == ["k1"]
+
+
+def test_everyday_synonyms_map_to_catalog_words():
+    assert ids(TEA.search("მადუღარა")) == ["k1"]
+    assert ids(TEA.search("სიცხის საზომი")) == ["th1"]
+    assert ids(TEA.search("წნევის აპარატი")) == ["bp1"]
+    assert ids(CAT.search("შაომის პროექტორი")) == ["pr2"]
+

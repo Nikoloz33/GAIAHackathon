@@ -62,7 +62,11 @@ class Settings(BaseSettings):
     demo_veto_window_seconds: int | None = 90
     quiet_hours_enabled: bool = True  # false = ignore policies' quiet hours (e.g. testing at night)
     mock_callback_delay_seconds: float = 1.0
-    voice_enabled: bool = False
+    # Georgian voice in/out (ported from Ojakhi): on when an OpenAI key is set; VOICE_ENABLED=false turns it off.
+    voice_enabled: bool = True
+    voice_stt_model: str = "gpt-4o-transcribe"
+    voice_tts_model: str = "gpt-4o-mini-tts"
+    voice_tts_voice: str = "coral"
     timezone: str = "Asia/Tbilisi"
 
     @property

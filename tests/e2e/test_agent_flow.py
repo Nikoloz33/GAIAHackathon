@@ -260,7 +260,7 @@ async def test_agent_http_api_streams_sse(tmp_path):
     from agent.app import create_app
     st = await build_stack(tmp_path)
     agent = make_agent(st, FakeProvider(ShopperModel("alta", "მარკერი", qty=1, prefer="al-marker-01")), tmp_path)
-    app = create_app(agent, follow=False)
+    app = create_app(agent, follow=False, voice=None)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://agent") as c:
         ses = (await c.post("/v1/chat/sessions", json={"member_id": "m_sch_teacher1"})).json()
         assert "token" not in ses  # the session token never leaves the agent host
@@ -274,7 +274,7 @@ async def test_agent_http_api_streams_sse(tmp_path):
         assert "alta__search_products" in tools_started(events)
         h = (await c.get(f"/v1/chat/sessions/{ses['session_id']}/history")).json()
         assert h["messages"][0] == {"role": "user", "text": "მარკერები"}
-        assert (await c.post("/v1/voice/stt")).status_code == 501
+        assert (await c.post("/v1/voice/transcribe", content=b"x" * 2000)).status_code == 501  # no voice provider in tests
         assert "მანდატი" in (await c.get("/chat")).text
         assert (await c.get("/v1/chat/sessions/nope/history")).status_code == 404
 
@@ -407,3 +407,38 @@ async def test_scene_d_return_through_agent_refunds_partially(tmp_path):
     pays = pays if isinstance(pays, list) else pays.get("payments", [])
     assert pays[0]["status"] == "PartialReturned"
     assert st.control.ledger.usage(member_id="m_sch_teacher1", period=r["period"])["refunded"] == 1070
+
+
+async def test_voice_endpoints_transcribe_and_speak_with_a_provider(tmp_path):
+    """Voice in/out (ported from Ojakhi): the page uploads a clip, gets text back to read back; replies can be spoken."""
+    import httpx
+    from agent.app import create_app
+    st = await build_stack(tmp_path)
+    agent = make_agent(st, FakeProvider(lambda m, t: Message.assistant("ok")), tmp_path)
+
+    class FakeVoice:
+        def __init__(self):
+            self.spoken: list[str] = []
+
+        async def transcribe(self, audio, *, language="ka", content_type="audio/webm"):
+            assert language == "ka" and content_type == "audio/webm"
+            if len(audio) < 1500:
+                from llm.providers.openai_speech import SpeechError
+                raise SpeechError("too_short")
+            return "ჩაიდანი გამიფუჭდა"
+
+        async def synthesize(self, text, *, language="ka"):
+            self.spoken.append(text)
+            return b"ID3fake-mp3"
+
+    fv = FakeVoice()
+    app = create_app(agent, follow=False, voice=fv)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://agent") as c:
+        assert (await c.get("/v1/voice")).json()["enabled"] is True
+        r = await c.post("/v1/voice/transcribe", content=b"x" * 4000, headers={"content-type": "audio/webm"})
+        assert r.json() == {"ok": True, "text": "ჩაიდანი გამიფუჭდა"}
+        r = await c.post("/v1/voice/transcribe", content=b"x" * 10, headers={"content-type": "audio/webm"})
+        assert r.json() == {"ok": False, "error": "too_short"}
+        r = await c.post("/v1/voice/speak", json={"text": "გავიგე: ჩაიდანი"})
+        assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg" and r.content.startswith(b"ID3")
+        assert fv.spoken == ["გავიგე: ჩაიდანი"]

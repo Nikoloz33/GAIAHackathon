@@ -63,6 +63,28 @@ def _tokens(s: str) -> list[str]:
     return [t.lower() for t in _WORD.findall(s or "")]
 
 
+# Query-side refinements ported from Ojakhi's search (Pavle): filler words in natural requests ("მინდა ჩაიდნის
+# ყიდვა გთხოვთ") must not dilute the all-words ranking, and a few everyday synonyms map to catalog words.
+STOP = set("""მინდა მჭირდება მსურს გთხოვ გთხოვთ გამარჯობა გამარჯობათ ყიდვა შეძენა ვიყიდო მიყიდე იყიდე მომიძებნე მიპოვე
+მაპოვნინე მირჩიე მირჩიეთ მაჩვენე მაჩვენეთ გაქვთ გაქვს შეგიძლიათ დამეხმარეთ შეიძლება რა რომ და ან თუ რამე რაღაც
+კარგი ყველაზე მომეცით შემომთავაზე შემომთავაზეთ ვარიანტი ვარიანტები i want need would like a an the please buy show me
+find some do you have can could to for""".split())
+PHRASES = {  # longest first; applied to the lowercased query before tokenizing
+    "blood pressure monitor": "tonometer", "წნევის აპარატი": "ტონომეტრი", "წნევის საზომი": "ტონომეტრი",
+    "სიცხის საზომი": "თერმომეტრი", "წყლის მადუღარა": "ჩაიდანი", "მადუღარა": "ჩაიდანი", "acetaminophen": "paracetamol",
+    "შაომი": "xiaomi", "სიაომი": "xiaomi", "შიაომი": "xiaomi", "წამლები": "მედიკამენტები", "წამალი": "მედიკამენტები",
+}
+
+
+def query_tokens(query: str) -> list[str]:
+    q = (query or "").lower()
+    for phrase in sorted(PHRASES, key=len, reverse=True):
+        q = q.replace(phrase, PHRASES[phrase])
+    toks = list(dict.fromkeys(_tokens(q)))
+    kept = [t for t in toks if t not in STOP]
+    return kept or toks
+
+
 _VOWELS = re.compile(r"[aeiou]")
 
 
@@ -180,7 +202,7 @@ class Catalog:
                 return False
             return not (in_stock and p.get("stock", 0) <= 0)
 
-        q = list(dict.fromkeys(_tokens(query)))
+        q = query_tokens(query)
         if not q:
             rows = [(0, 0.0, p) for p in self.products.values() if keep(p)]
         else:

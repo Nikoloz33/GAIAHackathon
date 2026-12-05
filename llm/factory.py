@@ -6,6 +6,17 @@ from common.config import Settings, get_settings
 from .base import LLMProvider
 
 
+def get_speech(settings: Settings | None = None):
+    """Georgian STT/TTS provider, or None when voice is off or no OpenAI key is configured."""
+    s = settings or get_settings()
+    if not s.voice_enabled or not s.openai_api_key:
+        return None
+    from .providers.openai_speech import OpenAISpeech
+
+    return OpenAISpeech(s.openai_api_key, base_url=s.llm_base_url if (s.llm_provider or "").lower() == "openai" else None,
+                        stt_model=s.voice_stt_model, tts_model=s.voice_tts_model, tts_voice=s.voice_tts_voice)
+
+
 def get_provider(settings: Settings | None = None) -> LLMProvider:
     s = settings or get_settings()
     name = (s.llm_provider or "").strip().lower()

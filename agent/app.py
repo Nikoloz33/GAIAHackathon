@@ -13,7 +13,7 @@ import httpx
 import httpx2
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from pydantic import BaseModel
@@ -29,6 +29,7 @@ from llm.types import LLMError
 from .host import HttpControlHost
 from .loop import AgentService
 from .mcp_hub import MCPHub
+from .voice import Voice, build_voice
 
 log = logging.getLogger("agent.app")
 
@@ -40,6 +41,10 @@ def http_connector(url: str, headers: dict[str, str] | None = None):
             async with Client(streamable_http_client(url, http_client=http)) as client:
                 yield client
     return connect
+
+
+class SpeakBody(BaseModel):
+    text: str
 
 
 class UnconfiguredProvider(LLMProvider):
@@ -115,9 +120,16 @@ class ChatMessage(BaseModel):
     text: str
 
 
-def create_app(svc: AgentService | None = None, follow: bool = True) -> FastAPI:
+def create_app(svc: AgentService | None = None, follow: bool = True, voice: Voice | None | str = "auto") -> FastAPI:
+    """voice: "auto" = OpenAI speech if configured; None = off; or any Voice (tests pass a fake)."""
     s = get_settings()
     state: dict[str, Any] = {"svc": svc}
+    if voice == "auto":
+        voice = None
+        try:
+            voice = build_voice(s)
+        except Exception as e:  # voice is optional; never block the agent
+            log.warning("voice unavailable: %s", e)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -142,7 +154,7 @@ def create_app(svc: AgentService | None = None, follow: bool = True) -> FastAPI:
     @app.get("/health")
     async def health():
         prov = S().provider
-        return {"ok": True, "service": "agent", "llm_provider": s.llm_provider, "llm_model": s.llm_model, "voice": s.voice_enabled,
+        return {"ok": True, "service": "agent", "llm_provider": s.llm_provider, "llm_model": s.llm_model, "voice": voice is not None,
                 "llm_configured": not isinstance(prov, UnconfiguredProvider),
                 "llm_error": prov.reason if isinstance(prov, UnconfiguredProvider) else None}
 
@@ -188,11 +200,33 @@ def create_app(svc: AgentService | None = None, follow: bool = True) -> FastAPI:
                 yield sse_format(ev)
         return EventSourceResponse(gen())
 
-    @app.post("/v1/voice/{kind}")
-    async def voice(kind: str):
-        if not s.voice_enabled:
-            raise HTTPException(501, "voice is not enabled (VOICE_ENABLED=false); text-first")
-        raise HTTPException(501, "voice provider not configured")
+    @app.get("/v1/voice")
+    async def voice_status():
+        return {"enabled": voice is not None, "language": "ka"}
+
+    @app.post("/v1/voice/transcribe")
+    async def transcribe(request: Request):
+        """Body: the recorded clip (webm/ogg/mp4/wav). Returns {ok, text} or {ok: false, error}. Never stored."""
+        if voice is None:
+            raise HTTPException(501, "voice is not enabled (no OPENAI_API_KEY or VOICE_ENABLED=false); text-first")
+        audio = await request.body()
+        if len(audio) > 8 * 1024 * 1024:
+            raise HTTPException(413, "clip too long")
+        try:
+            text = await voice.transcribe(audio, language="ka", content_type=request.headers.get("content-type", "audio/webm"))
+        except Exception as e:
+            return {"ok": False, "error": getattr(e, "code", "stt_failed")}
+        return {"ok": True, "text": text[:2000]}
+
+    @app.post("/v1/voice/speak")
+    async def speak(body: SpeakBody):
+        if voice is None:
+            raise HTTPException(501, "voice is not enabled (no OPENAI_API_KEY or VOICE_ENABLED=false); text-first")
+        try:
+            audio = await voice.synthesize(body.text, language="ka")
+        except Exception as e:
+            raise HTTPException(502, getattr(e, "code", "tts_failed")) from e
+        return Response(audio, media_type="audio/mpeg", headers={"cache-control": "no-store"})
 
     @app.post("/v1/demo/reset")
     async def reset():
