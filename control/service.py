@@ -367,23 +367,38 @@ class ControlService:
         if not pdoc:
             d = Decision("DENY", [Reason("NO_POLICY", "hard", "აქტიური წესები არ არის.", "No active policy applies to this member.")])
             return await self._apply_decision(req, d, member, org)
+        # Inputs the engine needs that can't be recomputed later (signature check, seller findings, price change).
+        # Persisted so a request re-evaluated after quiet hours keeps every escalation signal.
+        req["eval_inputs"] = {
+            "cart_signature_valid": sig_ok, "merchant_in_registry": bool(reg and reg.get("verified", True)),
+            "findings": [{"severity": f.get("severity"), "rule_id": f.get("rule_id"), "source": f.get("source")} for f in findings],
+            "price_changed": bool(cart.get("price_changed")),
+        }
+        self._save(req)
+        ctx = self._eval_context(req, member, org, pdoc)
+        return await self._apply_decision(req, evaluate(ctx), member, org)
+
+    def _orders_today(self, member_id: str, exclude_request_id: str) -> int:
+        today = clock.now_local().date().isoformat()
+        return len(self.store.list("requests", lambda r: r["member_id"] == member_id and r["request_id"] != exclude_request_id
+                                   and r["created_at"] and clock.parse(r["created_at"]).astimezone(clock.TBILISI).date().isoformat() == today
+                                   and r["state"] not in ("DENIED", "PROPOSED")))
+
+    def _eval_context(self, req: dict, member: dict, org: dict, pdoc: dict) -> EvalContext:
+        """Build the engine input for a request. Used at proposal time and again after quiet hours."""
         p = Policy.model_validate(pdoc["document"])
+        inputs = req.get("eval_inputs") or {}
         usage = self._budget_usage(p, member, org)
         pool_used = self.ledger.usage(org_id=org["org_id"], period=period_key("month"))["used"] if org.get("pool_budget") else 0
-        today = clock.now_local().date().isoformat()
-        orders_today = len(self.store.list("requests", lambda r: r["member_id"] == member["member_id"] and r["request_id"] != req["request_id"]
-                                           and r["created_at"] and clock.parse(r["created_at"]).astimezone(clock.TBILISI).date().isoformat() == today
-                                           and r["state"] not in ("DENIED", "PROPOSED")))
-        ctx = EvalContext(
-            policy=p, cart=cart, cart_signature_valid=sig_ok, merchant_in_registry=bool(reg and reg.get("verified", True)),
+        return EvalContext(
+            policy=p, cart=req["cart"], cart_signature_valid=bool(inputs.get("cart_signature_valid", False)),
+            merchant_in_registry=bool(inputs.get("merchant_in_registry", False)),
             org_merchants=set(org.get("merchants", [])), org_destinations={d["destination_id"] for d in self.destinations(org["org_id"])},
-            budget_used=usage["used"], orders_today=orders_today,
-            findings=[{"severity": f.get("severity"), "rule_id": f.get("rule_id"), "source": f.get("source")} for f in findings],
-            now_local=clock.now_local(), policy_active=True, intent_signature_valid=self._intent_valid(pdoc),
-            pool_budget=org.get("pool_budget"), pool_used=pool_used, price_changed=bool(cart.get("price_changed")),
-            quiet_hours_enabled=self.quiet_hours_enabled,
+            budget_used=usage["used"], orders_today=self._orders_today(member["member_id"], req["request_id"]),
+            findings=list(inputs.get("findings", [])), now_local=clock.now_local(), policy_active=True,
+            intent_signature_valid=self._intent_valid(pdoc), pool_budget=org.get("pool_budget"), pool_used=pool_used,
+            price_changed=bool(inputs.get("price_changed", False)), quiet_hours_enabled=self.quiet_hours_enabled,
         )
-        return await self._apply_decision(req, evaluate(ctx), member, org)
 
     async def _apply_decision(self, req: dict, d: Decision, member: dict, org: dict) -> dict[str, Any]:
         req["decision"] = d.action
@@ -525,13 +540,15 @@ class ControlService:
         if req["state"] == "AUTHORIZED":
             self.mandates.revoke_all(request_id)
             self._transition(req, "VOIDED", f"member:{member_id}", vetoed_by=member_id)
-        elif req["state"] == "EXECUTING":
-            req["veto_requested"] = member_id
-            self._save(req)
-        elif req["state"] == "HELD":
-            req["veto_requested"] = member_id
-            self._save(req)
-            await self.merchants.void(req["merchant_id"], req["order_id"])
+        elif req["state"] in ("EXECUTING", "HELD"):
+            with self.store.lock:
+                fresh = self._req(request_id)
+                if fresh.get("capture_requested"):
+                    raise ControlError("capture already started; the veto window has closed", 409)
+                fresh["veto_requested"] = member_id
+                self._save(fresh)
+            if fresh["state"] == "HELD":
+                await self.merchants.void(fresh["merchant_id"], fresh["order_id"])
         else:
             raise ControlError(f"cannot veto in state {req['state']}", 409)
         return self.view(self._req(request_id))
@@ -625,10 +642,14 @@ class ControlService:
                 log.warning("tick %s: %s", req["request_id"], e)
 
     async def _capture(self, req: dict, why: str) -> None:
-        if req.get("capture_requested"):
-            return
-        req["capture_requested"] = clock.iso()
-        self._save(req)
+        # Re-read under the store lock: the scheduler's copy may be stale, and a veto may have landed since.
+        with self.store.lock:
+            fresh = self._req(req["request_id"])
+            if fresh["state"] != "HELD" or fresh.get("capture_requested") or fresh.get("veto_requested"):
+                return
+            fresh["capture_requested"] = clock.iso()
+            self._save(fresh)
+            req = fresh
         self.audit.append("scheduler", "capture.requested", {"why": why}, org_id=req["org_id"], request_id=req["request_id"])
         await self.merchants.capture(req["merchant_id"], req["order_id"])
 
@@ -652,11 +673,7 @@ class ControlService:
             from .policy.engine import _in_quiet_hours
             if _in_quiet_hours(clock.now_local(), p.quiet_hours.from_, p.quiet_hours.to):
                 return
-        usage = self._budget_usage(p, member, org)
-        ctx = EvalContext(policy=p, cart=req["cart"], cart_signature_valid=True, merchant_in_registry=True,
-                          org_merchants=set(org.get("merchants", [])), org_destinations={d["destination_id"] for d in self.destinations(org["org_id"])},
-                          budget_used=usage["used"], orders_today=0, findings=[], now_local=clock.now_local(),
-                          intent_signature_valid=self._intent_valid(pdoc), quiet_hours_enabled=self.quiet_hours_enabled)
+        ctx = self._eval_context(req, member, org, pdoc)
         d = evaluate(ctx)
         if d.action == "QUEUE":
             return
