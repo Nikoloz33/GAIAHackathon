@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="ka">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>მანდატი · დადასტურება</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Noto+Sans+Georgian:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/app.css"><link rel="icon" href="/static/icon.svg">
+</head>
+<body>
+
+<!-- first run -->
+<div id="welcome" class="welcome" hidden><div class="wcard" id="wcard" aria-live="polite"></div></div>
+
+<!-- app -->
+<div id="app" class="layout" hidden>
+  <div class="scrim" id="scrim"></div>
+  <aside class="side" id="side" aria-label="პარამეტრები">
+    <div class="logo" aria-hidden="true"></div>
+    <section class="sec"><div class="label">კატეგორიები</div><div id="cats"></div>
+      <div class="add"><label class="sr" for="catAdd">კატეგორიის დამატება</label><select id="catAdd"></select>
+        <button id="catAddBtn" aria-label="დამატება"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div></section>
+    <section class="sec"><div class="label">ლიმიტები</div><div id="limits" class="sec"></div>
+      <div style="display:flex;flex-direction:column;gap:6px;padding:4px 2px">
+        <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)"><span>ამ თვეში დახარჯულია</span><span id="spent"></span></div>
+        <div class="meter"><span id="spentBar" style="width:0"></span></div></div></section>
+    <section class="sec"><div class="label">მაღაზიები</div><div id="shops"></div></section>
+    <section class="sec"><div class="label">მუდმივი სია</div><div id="standing"></div></section>
+    <section class="sec"><div class="label">ბარათი</div><div id="card"></div></section>
+    <section class="sec"><div class="label">შეჩერება</div><div id="pause"></div></section>
+    <section class="sec"><a class="btn soft" href="/console" target="_blank" style="text-decoration:none;height:40px;font-size:13px">აუდიტის ჟურნალი</a></section>
+    <div class="grow"></div>
+    <div class="profile"><div class="av">A</div><b>Admin</b></div>
+  </aside>
+  <main class="main">
+    <header class="hdr"><button class="iconbtn menu-btn" id="menuBtn" aria-label="მენიუ"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+      <h1>მოთხოვნები</h1></header>
+    <div class="scroll"><div class="col reqs" id="reqs" aria-live="polite"></div></div>
+  </main>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const MON=['იან','თებ','მარ','აპრ','მაი','ივნ','ივლ','აგვ','სექ','ოქტ','ნოე','დეკ'];
+const day=iso=>{if(!iso)return '';const d=new Date(iso+'T00:00:00'),t=new Date();t.setHours(0,0,0,0);const n=Math.round((d-t)/864e5);return n===0?'დღეს':n===1?'ხვალ':n===2?'ზეგ':d.getDate()+' '+MON[d.getMonth()]};
+const fmt=n=>(Math.round(n*100)/100).toString().replace(/\.00$/,'');
+const hm=t=>{const d=new Date(t*1000);return d.toLocaleTimeString('ka-GE',{hour:'2-digit',minute:'2-digit'})};
+const ICON={x:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  chev:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+  check:'<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>'};
+let S=null, CSRF='', lastJson='', UI={}, payWait=null, saveTimer=null;
+function toast(t){const e=$('toast');e.textContent=t;e.hidden=false;clearTimeout(e._t);e._t=setTimeout(()=>e.hidden=true,3500)}
+async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':CSRF},body:JSON.stringify(body||{})});
+  let j={};try{j=await r.json()}catch(_){}if(!r.ok){throw new Error((j.detail&&j.detail.message)||'ვერ მოხერხდა')}return j}
+
+// ================================================================ welcome (first run)
+const W={step:0,id:{first_name:'',last_name:'',personal_no:'',birth_date:''},shops:new Set(),cats:new Set(),limits:{order:100,month:300,auto:40},category_limits:{},err:''};
+function bars(n){return '<div class="steps" aria-hidden="true">'+[1,2,3,4].map(i=>`<span class="${i<=n?'on':''}"></span>`).join('')+'</div>'}
+function renderWelcome(){const c=$('wcard');const st=W.step;let h='';
+  if(st===0)h=`<div class="logo" style="width:56px;height:56px"></div><h1>მოგესალმებით</h1><p class="sub">რამდენიმე ნაბიჯში დააყენეთ, სად და რამდენით შეუძლია User-ს ყიდვა. ყოველი სხვა შესყიდვა თქვენს დადასტურებას დაელოდება.</p>
+    <div class="wnav"><button class="btn primary" data-go="1">დაწყება</button></div>`;
+  if(st===1)h=bars(1)+`<h1>პირადობის დადასტურება</h1><p class="sub">შეიყვანეთ პირადობის მოწმობის მონაცემები.</p>
+    <div class="grid2"><div class="field"><label for="fn">სახელი</label><input id="fn" autocomplete="off" value="${esc(W.id.first_name)}"></div>
+    <div class="field"><label for="ln">გვარი</label><input id="ln" autocomplete="off" value="${esc(W.id.last_name)}"></div></div>
+    <div class="field"><label for="pn">პირადი ნომერი</label><input id="pn" inputmode="numeric" maxlength="11" autocomplete="off" value="${esc(W.id.personal_no)}" placeholder="11 ციფრი"></div>
+    <div class="field"><label for="bd">დაბადების თარიღი</label><input id="bd" type="date" value="${esc(W.id.birth_date)}"></div>
+    <div class="err" id="err">${esc(W.err)}</div>
+    <div class="wnav"><button class="btn soft" data-go="0">უკან</button><button class="btn primary" id="verify">დადასტურება</button></div>`;
+  if(st===2)h=bars(1)+`<div style="display:flex;flex-direction:column;align-items:center;gap:18px;padding:30px 0"><div class="check-anim">${ICON.check}</div>
+    <h1 style="text-align:center">დადასტურებულია</h1></div>
+    <div class="idcard"><div class="row"><span>პირადობის მოწმობა</span><span>✓</span></div><b>${esc(W.id.first_name+' '+W.id.last_name)}</b>
+    <div class="row"><span>•••••••${esc(W.id.personal_no.slice(-4))}</span><span>${esc(W.id.birth_date)}</span></div></div>
+    <div class="wnav"><button class="btn primary" data-go="3">გაგრძელება</button></div>`;
+  if(st===3)h=bars(2)+`<h1>კომპანიების დამატება</h1><p class="sub">დაამატეთ კომპანიები, საიდანაც გსურთ ავტომატური შესყიდვების განხორციელება. ავტომატურად შეძენა იმოქმედებს მხოლოდ თქვენს მიერ დაშვებული ნივთებისა და ლიმიტების ფარგლებში.</p>
+    <div class="sec">${S.shops.map(s=>`<button class="choice" data-shop="${s.id}" aria-pressed="${W.shops.has(s.id)}"><span class="t"><b>${esc(s.name)}</b><small>${s.id==='gpc'?'აფთიაქი':s.id==='dressup'?'ტანსაცმელი':'ტექნიკა და სახლი'}</small></span><span class="toggle" aria-hidden="true" style="pointer-events:none" aria-pressed="${W.shops.has(s.id)}"></span></button>`).join('')}</div>
+    <div class="err">${esc(W.err)}</div>
+    <div class="wnav"><button class="btn soft" data-go="2">უკან</button><button class="btn primary" data-next="4">გაგრძელება</button></div>`;
+  if(st===4)h=bars(3)+`<h1>რისი ყიდვა შეიძლება?</h1><p class="sub">აირჩიეთ სასურველი კატეგორიები. თითოეულს შემდეგ ნაბიჯზე საკუთარი ლიმიტიც შეგიძლიათ დაუწესოთ.</p>
+    <div class="category-grid">${S.categories.map(c=>`<button class="choice" data-cat="${c.key}" aria-pressed="${W.cats.has(c.key)}"><span class="t"><b>${esc(c.label)}</b><small>${esc(c.description)}</small></span><span class="category-check" aria-hidden="true">${W.cats.has(c.key)?'✓':'+'}</span></button>`).join('')}</div>
+    <p class="offer-note">არჩეულია ${W.cats.size} კატეგორია. კატეგორიის დაშვება ყველა ნივთის ავტომატურ შეძენას არ ნიშნავს.</p>
+    <div class="err">${esc(W.err)}</div>
+    <div class="wnav"><button class="btn soft" data-go="3">უკან</button><button class="btn primary" data-next="5">გაგრძელება</button></div>`;
+  if(st===5)h=bars(4)+`<h1>შესყიდვების ლიმიტები</h1><p class="sub">აირჩიეთ საწყისი ვარიანტი ან ჩაწერეთ საკუთარი თანხები. ყველა ლიმიტი მიტანასაც მოიცავს.</p>
+    <div class="chip-row">${[['careful','მცირე ბიუჯეტი'],['everyday','ყოველდღიური'],['flexible','მეტი თავისუფლება']].map(([k,l])=>`<button class="chipbtn" data-preset="${k}">${l}</button>`).join('')}</div>
+    <div class="sec">${limitRows(W.limits,'w')}</div>
+    <details class="other-options"><summary>კატეგორიების ცალკე ლიმიტები</summary><p class="offer-note">ერთ შეკვეთაზე, მიტანის ჩათვლით. ცარიელი ველი საერთო ლიმიტს იყენებს.</p>${categoryRows(S.categories.filter(c=>W.cats.has(c.key)),W.category_limits,W.limits.order,'w')}</details>
+    <p class="offer-note">შეკვეთისა და თვის ლიმიტის გადაჭარბება შესყიდვას ბლოკავს. ავტომატური ლიმიტის ზემოთ მოთხოვნა თქვენს დადასტურებას დაელოდება; მის ქვემოთ იყიდება, მაგრამ გაუქმება შეგიძლიათ. მუდმივი სიის ნივთები იყიდება დადასტურების გარეშე. რეცეპტური წამალი ყოველთვის იბლოკება. 0 ₾ ავტომატურ შეძენას გამორთავს.</p>
+    <div class="err" id="err">${esc(W.err)}</div>
+    <div class="wnav"><button class="btn soft" data-go="4">უკან</button><button class="btn primary" id="finish">დასრულება</button></div>`;
+  c.innerHTML=h;const f=c.querySelector('input,button.primary');if(f&&st!==0)f.focus()}
+const LIMITS=[['month','თვის ბიუჯეტი',50,1,50000,'ყველა შესყიდვის ჯამი'],['order','ერთი შეკვეთა',10,1,5000,'მაქსიმუმი, მიტანის ჩათვლით'],['auto','ავტომატურად · შეკვეთა',5,0,1000,'ამ თანხამდე: ავტომატურად, გაუქმების უფლებით · 0 = გამორთული']];
+function limitRows(L,p){return LIMITS.map(([k,l,step,min,max,hint])=>`
+  <div class="limit limit-edit"><div class="t"><label for="${p}-${k}">${l}</label><small>${hint}</small><div class="money-input"><input id="${p}-${k}" type="number" inputmode="numeric" min="${min}" max="${max}" step="1" value="${L[k]}" data-limit="${k}" data-scope="${p}"><span>₾</span></div></div><div class="st">
+  <button data-lim="${p}:${k}:${-step}" aria-label="${l}: შემცირება">−</button><button data-lim="${p}:${k}:${step}" aria-label="${l}: გაზრდა">+</button></div></div>`).join('')}
+function categoryRows(cats,values,order,p){return cats.map(c=>`<div class="category-limit"><label for="${p}-cat-${c.key}">${esc(c.label)}</label><div class="money-input"><input id="${p}-cat-${c.key}" type="number" inputmode="numeric" min="1" max="${order}" step="1" placeholder="${order}" value="${values[c.key]??''}" data-category-limit="${c.key}" data-scope="${p}"><span>₾</span></div></div>`).join('')}
+function limitError(L,C={}){for(const[k,l,step,min,max]of LIMITS)if(!Number.isInteger(L[k])||L[k]<min||L[k]>max)return `${l}: მიუთითეთ მთელი თანხა ${min}–${max} ₾`;
+  if(L.order>L.month)return 'ერთი შეკვეთის ლიმიტი თვის ბიუჯეტზე მეტი ვერ იქნება';if(L.auto>L.order)return 'ავტომატური ლიმიტი ერთი შეკვეთის ლიმიტზე მეტი ვერ იქნება';
+  if(Object.values(C).some(v=>!Number.isInteger(v)||v<1||v>L.order))return 'კატეგორიის ლიმიტი უნდა იყოს 1 ლარიდან ერთი შეკვეთის საერთო ლიმიტამდე';return ''}
+function bump(L,k,d){const row=LIMITS.find(r=>r[0]===k);L[k]=Math.max(row[3],Math.min(row[4],L[k]+d))}
+function readLimitInput(e){const t=e.target,p=t.dataset.scope;if(!p)return;const state=p==='w'?W:S;if(t.dataset.limit)state.limits[t.dataset.limit]=t.value===''?NaN:Number(t.value);
+  else if(t.dataset.categoryLimit){if(t.value==='')delete state.category_limits[t.dataset.categoryLimit];else state.category_limits[t.dataset.categoryLimit]=Number(t.value)}else return;
+  const err=limitError(state.limits,state.category_limits);if(p==='w'){W.err=err;if($('err'))$('err').textContent=err}else if(err)toast(err);else saveSettings()}
+$('wcard').addEventListener('input',readLimitInput);$('side').addEventListener('change',readLimitInput);
+function readId(){W.id={first_name:$('fn').value.trim(),last_name:$('ln').value.trim(),personal_no:$('pn').value.trim(),birth_date:$('bd').value}}
+$('wcard').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;W.err='';
+  if(b.dataset.go){if(W.step===1)readId();W.step=+b.dataset.go;return renderWelcome()}
+  if(b.id==='verify'){readId();const i=W.id;
+    if(i.first_name.length<2||i.last_name.length<2)W.err='შეიყვანეთ სახელი და გვარი';
+    else if(!/^\d{11}$/.test(i.personal_no))W.err='პირადი ნომერი 11 ციფრი უნდა იყოს';
+    else if(!i.birth_date)W.err='შეიყვანეთ დაბადების თარიღი';
+    else{const a=(Date.now()-new Date(i.birth_date))/31557600000;if(a<18||a>120)W.err='მფლობელი სრულწლოვანი უნდა იყოს'}
+    if(W.err)return renderWelcome();b.disabled=true;b.textContent='მოწმდება…';setTimeout(()=>{W.step=2;renderWelcome()},900);return}
+  if(b.dataset.shop){const id=b.dataset.shop;W.shops.has(id)?W.shops.delete(id):W.shops.add(id);return renderWelcome()}
+  if(b.dataset.cat){const k=b.dataset.cat;if(W.cats.has(k)){W.cats.delete(k);delete W.category_limits[k]}else W.cats.add(k);return renderWelcome()}
+  if(b.dataset.next){if(W.step===3&&!W.shops.size)W.err='აირჩიეთ მინიმუმ ერთი მაღაზია';else if(W.step===4&&!W.cats.size)W.err='აირჩიეთ მინიმუმ ერთი კატეგორია';else W.step=+b.dataset.next;return renderWelcome()}
+  if(b.dataset.preset){W.limits={careful:{order:50,month:200,auto:20},everyday:{order:100,month:300,auto:40},flexible:{order:200,month:1000,auto:80}}[b.dataset.preset];W.err=limitError(W.limits,W.category_limits);return renderWelcome()}
+  if(b.dataset.lim){const[,k,d]=b.dataset.lim.split(':');bump(W.limits,k,+d);W.err=limitError(W.limits,W.category_limits);return renderWelcome()}
+  if(b.id==='finish'){W.err=limitError(W.limits,W.category_limits);if(W.err)return renderWelcome();b.disabled=true;try{await fetch('/admin/api/setup',{method:'POST',
+      headers:{'Content-Type':'application/json','X-CSRF':CSRF},body:JSON.stringify({id_card:W.id,shops:[...W.shops],categories:[...W.cats],limits:W.limits,category_limits:W.category_limits})}).then(async r=>{if(!r.ok){const j=await r.json();throw new Error(j.detail&&j.detail.message||'ვერ მოხერხდა')}});
+      $('welcome').hidden=true;load()}catch(x){W.err=x.message;renderWelcome()}}});
+
+// ================================================================ app
+const STATUS={AWAITING_SHOPPER_ACCEPTANCE:['wait','User-ს ეკითხება, ეთანხმება თუ არა თქვენს არჩევანს'],PAYMENT_PENDING:['wait','გადახდა მუშავდება…'],
+  UNKNOWN:['wait','გადახდის სტატუსი მოწმდება…'],PAID:['ok','✓ გადახდილია'],DECLINED:['bad','ბანკმა უარყო · თანხა არ ჩამოჭრილა'],DECLINED_BY_PAYER:['bad','უარყოფილია'],
+  EXPIRED:['bad','ვადა გავიდა · თანხა არ ჩამოჭრილა'],CANCELED:['bad','გაუქმდა'],REFUND_PENDING:['wait','თანხის დაბრუნება მუშავდება…'],REFUNDED:['ok','✓ თანხა დაბრუნდა'],
+  RETURN_REVIEW:['wait','დაბრუნება განიხილება'],DENIED:['bad','დაიბლოკა'],HELD:['wait','თანხა დაბლოკილია, ჯერ არ ჩამოჭრილა · შეგიძლიათ გააუქმოთ'],
+  WAITING_OTHERS:['wait','სხვა დამმტკიცებელს ელოდება'],QUEUED:['wait','ღამის საათები · დილით დამუშავდება']};
+function renderSide(){
+  const on=S.categories.filter(c=>c.on), off=S.categories.filter(c=>!c.on);
+  $('cats').innerHTML=on.map(c=>`<div class="item on" style="margin-bottom:6px"><span class="t"><span>${esc(c.label)}</span><small>${esc(c.description)}</small></span><button class="x" data-rmcat="${c.key}" aria-label="${esc(c.label)}: წაშლა">${ICON.x}</button></div>`).join('')||'<p style="color:var(--muted);font-size:13px;margin:0 4px">არცერთი</p>';
+  $('cats').innerHTML+=`<details class="other-options"><summary>კატეგორიის ლიმიტები</summary><p class="offer-note">ერთ შეკვეთაზე, მიტანით. ცარიელი = საერთო ლიმიტი.</p>${categoryRows(on,S.category_limits,S.limits.order,'s')}</details>`;
+  $('catAdd').innerHTML=off.length?off.map(c=>`<option value="${c.key}">${esc(c.label)}</option>`).join(''):'<option value="">ყველა დამატებულია</option>';
+  $('catAdd').disabled=$('catAddBtn').disabled=!off.length;
+  $('limits').innerHTML=limitRows(S.limits,'s');
+  $('spent').textContent=fmt(S.spent)+' / '+S.limits.month+' ₾';$('spentBar').style.width=Math.min(100,100*S.spent/Math.max(1,S.limits.month))+'%';
+  $('shops').innerHTML=S.shops.map(s=>`<div class="item"><span class="t"><span>${esc(s.name)}</span></span><button class="toggle" data-shop="${s.id}" aria-pressed="${s.on}" aria-label="${esc(s.name)}"></button></div>`).join('');
+  $('card').innerHTML=S.card==='ACTIVE'?'<div class="item"><span class="dot"></span><span class="t"><span>ბარათი დამატებულია</span><small>მუდმივი სიის ნივთები ავტომატურად</small></span></div>'
+    :'<button class="btn soft" id="addCard" style="width:100%;height:44px;font-size:14px">სატესტო ბარათის დამატება</button>';
+  $('standing').innerHTML=S.standing.map(x=>`<div class="item on" style="margin-bottom:6px"><span class="t"><span>${esc(x.label)}</span><small>${esc(x.shop)} · მაქს. ${x.max_qty} ც. · ${fmt(x.max_price)} ₾</small></span><button class="x" data-rmstanding="${x.item_id}" aria-label="${esc(x.label)}: წაშლა">${ICON.x}</button></div>`).join('')||'<p style="color:var(--muted);font-size:13px;margin:0 4px">ცარიელია · გადახდილ შეკვეთაზე „მუდმივ სიაში“</p>';
+  $('pause').innerHTML=`<div class="item"><span class="t"><span>${S.paused?'შესყიდვები შეჩერებულია':'ყველა შესყიდვის შეჩერება'}</span><small>${S.paused?'ახალი და დაშვებული გადახდები დაბლოკილია':'ერთი ღილაკით'}</small></span><button class="toggle" id="pauseBtn" aria-pressed="${S.paused}" aria-label="შეჩერება"></button></div>`;
+  document.querySelector('.profile b').textContent=S.me.name;document.querySelector('.profile .av').textContent=(S.me.name||'A')[0];
+  document.querySelector('.hdr h1').textContent='მოთხოვნები · '+(S.org.name||'');
+}
+function saveSettings(){clearTimeout(saveTimer);saveTimer=setTimeout(async()=>{try{
+  const error=limitError(S.limits,S.category_limits);if(error){toast(error);return}
+  const j=await post('/admin/api/settings',{categories:S.categories.filter(c=>c.on).map(c=>c.key),shops:S.shops.filter(s=>s.on).map(s=>s.id),limits:S.limits,category_limits:S.category_limits});
+  S=j;renderSide()}catch(x){toast(x.message);saveTimer=null;load()}finally{saveTimer=null}},350)}
+$('side').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b||!S)return;
+  if(b.dataset.rmcat){S.categories.find(c=>c.key===b.dataset.rmcat).on=false;delete S.category_limits[b.dataset.rmcat];renderSide();saveSettings()}
+  if(b.id==='catAddBtn'){const k=$('catAdd').value;if(k){S.categories.find(c=>c.key===k).on=true;renderSide();saveSettings()}}
+  if(b.dataset.shop){const s=S.shops.find(x=>x.id===b.dataset.shop);s.on=!s.on;renderSide();saveSettings()}
+  if(b.dataset.lim){const[,k,d]=b.dataset.lim.split(':');bump(S.limits,k,+d);renderSide();saveSettings()}
+  if(b.dataset.rmstanding){try{S=await post(`/admin/api/standing/${b.dataset.rmstanding}/remove`);lastJson='';renderSide()}catch(x){toast(x.message)}return}
+  if(b.id==='pauseBtn'){try{S=await post('/admin/api/pause',{paused:!S.paused});lastJson='';renderSide();toast(S.paused?'შესყიდვები შეჩერდა':'შესყიდვები განახლდა')}catch(x){toast(x.message)}return}
+  if(b.id==='addCard'){b.disabled=true;try{const j=await post('/admin/api/card');location.href=j.checkout_url}catch(x){toast(x.message);b.disabled=false}}});
+
+function tile(p,btn){return `<div class="tile"><div class="ph"><img src="${esc(p.img)}" alt=""><span class="shop">${esc(p.shop)}</span></div><span class="n">${esc(p.name)}</span><span class="s">მიტანა ${esc(day(p.when))}</span><span class="p">${fmt(p.price)} ₾</span>${btn}</div>`}
+function reqCard(r){const u=UI[r.id]||(UI[r.id]={sel:null,alts:false,trace:false,fresh:true});
+  const pending=r.status==='AWAITING_PAYER_APPROVAL';
+  // the admin may pick an alternative: it takes the main slot, the original goes into the list
+  let main=r.main, list=r.alternatives.map(a=>({...a,key:'a'+a.index}));
+  if(pending&&u.sel!==null){const a=r.alternatives.find(x=>x.index===u.sel);if(a){list=[{...r.main,key:'orig'},...list.filter(x=>x.index!==u.sel)];main=a}else u.sel=null}
+  const passed=r.checks.filter(c=>c.result!=='fail').length;
+  const st=STATUS[r.status];
+  let h=`<article class="req${pending?'':' compact'}${u.fresh?' new':''}" data-id="${r.id}">
+   <div class="top"><span class="dot" style="background:${pending?'var(--accent)':st&&st[0]==='ok'?'var(--accent-2)':st&&st[0]==='bad'?'var(--bad)':'var(--accent)'}"></span>
+    <span class="q">User${r.words?' · „'+esc(r.words)+'“':''}</span><span>${r.decision==='AUTO'?'ავტომატური · ':''}${hm(r.created_at)}</span></div>
+   <div class="prod"><img src="${esc(main.img)}" alt=""><div class="t"><b>${esc(main.name)}</b><span>${esc(main.shop)} · მიტანა ${esc(day(main.when))}</span>
+    ${pending?`<small>${u.sel!==null?'თქვენ შეცვალეთ · User-ს ეკითხება თანხმობა':'ლიმიტში ჯდება'}${r.risk?' · მაღაზიის ტექსტში საეჭვო ინსტრუქციაა':''}</small>`:''}</div><div class="price">${fmt(main.price)} ₾</div></div>`;
+  if(pending){h+=`<div class="acts"><button class="btn primary" data-act="approve">დადასტურება · ${fmt(main.price)} ₾</button><button class="btn" data-act="decline">უარყოფა</button></div>`;
+    if(list.length)h+=`<button class="bar" data-act="alts" aria-expanded="${u.alts}"><span>სხვა ვარიანტები (${list.length})</span>${ICON.chev}</button>`+
+      (u.alts?`<div class="alts">${list.map(p=>tile(p,`<button class="pick" data-pick="${p.key}">არჩევა</button>`)).join('')}</div>`:'');}
+  else if(r.status==='BANK_AUTH'){h+=r.checkout_url?`<div class="acts"><a class="btn primary" href="${esc(r.checkout_url)}" style="text-decoration:none">გადახდა · ${fmt(main.price)} ₾</a></div>`:`<div class="result wait">გადახდის გვერდი მზადდება…</div>`}
+  else if(st){h+=`<div class="result ${st[0]}">${esc(st[1])}${r.status==='DENIED'&&r.reasons.length?': '+esc(r.reasons.join('; ')):''}</div>`}
+  if(r.can_veto)h+=`<div class="acts"><button class="btn" data-act="veto">გაუქმება · თანხა დაბრუნდება</button></div>`;
+  if(r.status==='PAID'&&S.me.roles.includes('owner')&&!S.standing.some(x=>x.label===r.main.name))h+=`<div class="acts"><button class="btn soft" data-act="standing">მუდმივ სიაში (შემდეგ ჯერზე დადასტურების გარეშე)</button></div>`;
+  if(r.checks.length){h+=`<button class="trace" data-act="trace" aria-expanded="${u.trace}"><span class="dot"></span><span style="flex:1">შემოწმებულია ${passed} / ${r.checks.length}</span><span>${u.trace?'დამალვა':'დეტალები'}</span></button>`;
+    if(u.trace)h+=`<div class="checks">${r.checks.map((c,i)=>{const cls=c.result==='pass'?'':c.result==='fail'?'fail':pending&&c.n===9?'wait':'flag';
+      const mark=c.result==='pass'?'✓':c.result==='fail'?'✗':'●';return `<span class="${cls}" style="${u.fresh?`animation:pop .3s ${i*0.12}s both`:''}">${mark} ${esc(c.label)}</span>`}).join('')}
+      ${pending?`<span class="wait" style="${u.fresh?`animation:pop .3s ${r.checks.length*0.12}s both`:''}">● საჭიროა თქვენი თანხმობა</span>`:''}</div>`}
+  return h+'</article>'}
+function renderReqs(){const rs=S.requests;
+  $('reqs').innerHTML=rs.length?rs.map(reqCard).join(''):`<div class="empty"><div class="logo"></div><div>ახალი მოთხოვნა არ არის</div></div>`;
+  for(const r of rs)if(UI[r.id])UI[r.id].fresh=false}
+$('reqs').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const card=b.closest('[data-id]');const id=card.dataset.id;const r=S.requests.find(x=>x.id===id);const u=UI[id];
+  if(b.dataset.act==='alts'){u.alts=!u.alts;return renderReqs()}
+  if(b.dataset.act==='trace'){u.trace=!u.trace;return renderReqs()}
+  if(b.dataset.pick){const k=b.dataset.pick;u.sel=k==='orig'?null:+k.slice(1);u.alts=false;return renderReqs()}
+  if(b.dataset.act==='veto'||b.dataset.act==='standing'){b.disabled=true;try{const j=await post(`/admin/api/p/${id}/${b.dataset.act}`);if(j.requests)S=j;toast(b.dataset.act==='veto'?'გაუქმდა':'დაემატა მუდმივ სიაში')}catch(x){toast(x.message)}lastJson='';return load()}
+  if(b.dataset.act==='approve'||b.dataset.act==='decline'){card.querySelectorAll('button').forEach(x=>x.disabled=true);
+    try{if(b.dataset.act==='decline'){await post(`/admin/api/p/${id}/decline`)}
+      else{const alt=u.sel!==null?r.alternatives.find(a=>a.index===u.sel):null;
+        const j=await post(`/admin/api/p/${id}/approve`,alt?{alt_index:alt.index,authority_hash:alt.authority_hash}:{authority_hash:r.authority_hash});
+        if(!alt&&S.card!=='ACTIVE')payWait=id;
+        if(j.checkout_url){location.href=j.checkout_url;return}}
+      lastJson='';await load()}catch(x){toast(x.message);lastJson='';load()}}});
+
+async function load(){let r;try{r=await fetch('/admin/api/state',{cache:'no-store'})}catch(_){return}
+  if(document.activeElement?.matches('#side input')||saveTimer)return;
+  if(r.status===401){location.href='/enter/admin';return}
+  if(!r.ok)return;
+  const txt=await r.text();if(txt===lastJson)return;lastJson=txt;S=JSON.parse(txt);
+  CSRF=S.csrf;if(!S.onboarded){$('app').hidden=true;if($('welcome').hidden){$('welcome').hidden=false;renderWelcome()}return}
+  $('welcome').hidden=true;$('app').hidden=false;CSRF=S.csrf;renderSide();renderReqs();
+  if(payWait){const p=S.requests.find(x=>x.id===payWait);if(p&&p.checkout_url){payWait=null;location.href=p.checkout_url}else if(p&&!['PAYMENT_PENDING','BANK_AUTH'].includes(p.status))payWait=null}}
+$('menuBtn').addEventListener('click',()=>{$('side').classList.add('open');$('scrim').classList.add('open')});
+$('scrim').addEventListener('click',()=>{$('side').classList.remove('open');$('scrim').classList.remove('open')});
+if(new URLSearchParams(location.search).get('card'))toast('ბარათი დამატებულია');
+load();setInterval(load,2000);
+</script>
+</body>
+</html>

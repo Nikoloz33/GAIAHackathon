@@ -30,6 +30,7 @@ SERVICES = [  # order matters: dependencies first
     ("merchants", "merchants.app:app", 8003),
     ("control", "control.app:app", 8002),
     ("agent", "agent.app:app", 8004),
+    ("gateway", "gateway.app:app", 8000),  # browser origin: /app, /admin, /lab, /console
 ]
 
 
@@ -83,6 +84,11 @@ def up(no_ui: bool, only: list[str] | None) -> None:
 
 
 def reset() -> None:
+    for url in ("http://localhost:8006/demo/reset", "http://localhost:8004/v1/demo/reset"):  # before Control re-seeds cards
+        try:
+            httpx.post(url, timeout=10)
+        except httpx.HTTPError:
+            pass
     r = httpx.post("http://localhost:8002/v1/demo/reset", timeout=30)
     print("  demo reset:", r.status_code, r.json() if r.headers.get("content-type", "").startswith("application/json") else r.text[:200])
 

@@ -911,7 +911,8 @@ class ControlService:
 
     def request_detail(self, request_id: str) -> dict[str, Any]:
         req = self._req(request_id)
-        return {**self.view(req), "cart": req["cart"], "spender": self.name(req["member_id"]), "spender_words": req.get("spender_words"),
+        return {**self.view(req), "cart": req["cart"], "spender": self.name(req["member_id"]), "member_id": req["member_id"],
+                "org_id": req["org_id"], "capture_mode": req.get("capture_mode"), "cart_hash": req["cart_hash"], "mandate_id": req.get("mandate_id"), "spender_words": req.get("spender_words"),
                 "justification": req.get("justification"), "reasons": req.get("reasons"), "votes": req.get("votes"),
                 "eligible": [{"member_id": e, "name": self.name(e)} for e in req.get("eligible", [])],
                 "vetoers": req.get("vetoers", []), "veto_deadline": req.get("veto_deadline"), "history": req.get("history"),

@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="ka">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>მანდატი · ყიდვა</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Noto+Sans+Georgian:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/app.css"><link rel="icon" href="/static/icon.svg">
+</head>
+<body>
+<div class="layout">
+  <div class="scrim" id="scrim"></div>
+  <aside class="side" id="side" aria-label="შეკვეთები">
+    <div class="logo" aria-hidden="true"></div>
+    <button class="btn newbtn" id="newBtn"><span style="font-size:18px;line-height:1" aria-hidden="true">+</span>ახალი შეკვეთა</button>
+    <div class="search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <label class="sr" for="q">შეკვეთების ძებნა</label><input id="q" placeholder="შეკვეთების ძებნა" autocomplete="off"></div>
+    <div class="sec" id="orders"></div>
+    <div class="grow"></div>
+    <div class="profile"><div class="av">U</div><b>User</b></div>
+  </aside>
+
+  <main class="main" id="chatView">
+    <header class="hdr"><button class="iconbtn menu-btn" id="menuBtn" aria-label="მენიუ"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+      <h1>ახალი შეკვეთა</h1>
+      <button class="iconbtn" id="restart" aria-label="თავიდან დაწყება"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button></header>
+    <div class="scroll" id="scroll"><div class="col msgs" id="msgs" aria-live="polite"></div></div>
+    <form class="composer" id="composer"><div class="col">
+      <div class="inputpill"><label class="sr" for="text">შეტყობინება</label><input id="text" placeholder="დაწერეთ აქ…" autocomplete="off">
+        <button type="submit" aria-label="გაგზავნა"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></svg></button></div>
+      <button type="button" class="micbtn" id="toVoice" aria-label="ხმით საუბარი"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    </div></form>
+  </main>
+
+  <main class="main" id="voiceView" hidden style="background:radial-gradient(ellipse at 50% 45%,rgba(0,174,239,.10),transparent 55%)">
+    <header class="hdr" style="border:0"><button class="iconbtn" id="vBack" aria-label="უკან"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+      <h1>ხმით საუბარი</h1><span class="status" id="vStatus"><span class="dot"></span><span id="vStatusT">გისმენთ</span></span></header>
+    <div class="voice" id="voiceBody">
+      <div class="hint" id="vHint">თქვით, რა გჭირდებათ</div>
+      <svg class="orb-svg" viewBox="0 0 400 400" aria-hidden="true">
+        <defs><linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7FD3F7"/><stop offset=".55" stop-color="#0079C1"/><stop offset="1" stop-color="#00AEEF"/></linearGradient>
+        <radialGradient id="glow"><stop offset=".45" stop-color="#7FD3F7" stop-opacity=".35"/><stop offset="1" stop-color="#7FD3F7" stop-opacity="0"/></radialGradient></defs>
+        <circle cx="200" cy="200" r="190" fill="url(#glow)"/>
+        <g class="ga" fill="none" stroke="url(#g1)" stroke-width="1" opacity=".55" id="ga"></g>
+        <g class="gb" fill="none" stroke="url(#g1)" stroke-width="1" opacity=".4" id="gb"></g>
+        <circle class="ring" cx="200" cy="200" r="90" fill="none" stroke="url(#g1)" stroke-width="5"/>
+        <circle cx="200" cy="200" r="84" fill="#FFFFFF" style="filter:drop-shadow(0 0 10px rgba(0,121,193,.25))"/>
+      </svg>
+      <div class="said" id="said" aria-live="polite"></div>
+      <div class="wave" aria-hidden="true"><span style="height:14px"></span><span style="height:22px;animation-delay:.15s"></span><span style="height:30px;animation-delay:.3s;background:var(--accent-2)"></span><span style="height:24px;animation-delay:.45s;background:#7FD3F7"></span><span style="height:30px;animation-delay:.6s;background:var(--accent-2)"></span><span style="height:20px;animation-delay:.75s"></span><span style="height:12px;animation-delay:.9s"></span></div>
+    </div>
+    <div class="vfoot">
+      <button class="iconbtn" id="vChat" aria-label="ჩატზე გადასვლა"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></button>
+      <button class="bigmic" id="vMic" aria-pressed="true" aria-label="პაუზა"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <button class="iconbtn" id="vEnd" aria-label="დასრულება"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+  </main>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const MON=['იან','თებ','მარ','აპრ','მაი','ივნ','ივლ','აგვ','სექ','ოქტ','ნოე','დეკ'];
+const day=iso=>{if(!iso)return '';const d=new Date(iso+'T00:00:00'),t=new Date();t.setHours(0,0,0,0);const n=Math.round((d-t)/864e5);return n===0?'დღეს':n===1?'ხვალ':n===2?'ზეგ':d.getDate()+' '+MON[d.getMonth()]};
+const fmt=n=>(Math.round(n*100)/100).toString().replace(/\.00$/,'');
+const now=()=>new Date().toLocaleTimeString('ka-GE',{hour:'2-digit',minute:'2-digit'});
+let INFO={csrf:''}, READY=null, busy=false, lastWords='', shown=[], seen={}, first=true, PROPS=[];
+const IMG={};
+
+// ---------------------------------------------------------------- orb (9 + 6 ellipses)
+$('ga').innerHTML=[...Array(9)].map((_,i)=>`<ellipse cx="200" cy="200" rx="165" ry="108" transform="rotate(${i*20} 200 200)"/>`).join('');
+$('gb').innerHTML=[...Array(6)].map((_,i)=>`<ellipse cx="200" cy="200" rx="140" ry="122" transform="rotate(${i*30} 200 200)"/>`).join('');
+
+// ---------------------------------------------------------------- messages
+function scrollEnd(){const s=$('scroll');requestAnimationFrame(()=>s.scrollTop=s.scrollHeight)}
+function me(text){$('msgs').insertAdjacentHTML('beforeend',`<div class="b me">${esc(text)}</div><div class="time r">${now()}</div>`);scrollEnd()}
+function ai(html){$('msgs').insertAdjacentHTML('beforeend',`<div class="row-ai"><div class="orb" aria-hidden="true"></div><div class="body">${html}</div></div><div class="time l">${now()}</div>`);scrollEnd()}
+function aiText(t,pill){ai(`<div class="b ai">${esc(t)}${pill?`<br><span class="pill ${pill[0]}" style="margin-top:10px"><span class="dot"></span>${esc(pill[1])}</span>`:''}</div>`);speak(t)}
+function typing(){const d=document.createElement('div');d.className='row-ai';d.innerHTML='<div class="orb"></div><div class="b ai typing"><i></i><i></i><i></i></div>';$('msgs').appendChild(d);scrollEnd();return d}
+function prodCard(q){const l=q.lines[0];return `<div class="prodcard"><img src="${esc(l.image_url||IMG[l.sku]||'/static/icon.svg')}" alt=""><div class="t"><b>${esc(l.title_ka)}${l.quantity>1?' × '+l.quantity:''}</b><small>მიტანა ${esc(day(q.delivery_date))}</small></div><div class="p">${fmt(q.total/100)} ₾</div></div>`}
+function greet(){aiText('გამარჯობა! რა გჭირდებათ? შეგიძლიათ დაწეროთ ან მიკროფონით თქვათ.')}
+
+async function api(path,body){const r=await fetch(path,{method:'POST',headers:{'X-CSRF':INFO.csrf,'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+  if(r.status===401){location.href='/enter/user';return {}} let j={};try{j=await r.json()}catch(_){}return j}
+
+async function send(text){text=(text||'').trim();if(!text||busy||!READY)return;busy=true;lastWords=text;me(text);$('text').value='';const t=typing();
+  try{const j=await api('/shop/api/chat',{text});t.remove();if(j.reply)aiText(j.reply);
+    const events=j.events||[], hasProposal=events.some(ev=>ev.type==='proposal');
+    const ev=events.filter(e=>e.type==='options').at(-1);
+    if(ev&&!hasProposal){if(ev.submit_request&&ev.items.length)await chooseOption(ev.items[0],ev.items,text);else showOptions(ev.items,ev)}
+    await poll(true)}catch(e){t.remove();aiText('კავშირი შეწყდა. სცადეთ თავიდან.')}finally{busy=false}}
+function showOptions(items,meta={}){if(!items.length)return;
+  const tile=i=>`<div class="tile"><div class="ph"><img src="${esc(i.image_url)}" alt=""><span class="shop">${esc(i.shop)}</span></div><span class="n">${esc(i.title_ka)}</span><span class="s">მიტანა ${esc(day(i.delivery_date))} · მიტანა ფასშია</span><span class="p">${fmt(i.total_gel)} ₾</span><button class="go" data-sku="${esc(i.sku)}">მოთხოვნის გაგზავნა</button></div>`;
+  ai(`<div class="offer-set" data-items="${esc(JSON.stringify(items))}" data-words="${esc(lastWords)}"><div class="recommend-label">${esc(meta.note_ka||(meta.related?'ხელმისაწვდომი მსგავსი პროდუქტები':'საუკეთესო ფასი მიტანით'))}</div><div class="tiles">${tile(items[0])}</div>${items.length>1?`<details class="other-options" ${meta.related?'open':''}><summary>სხვა ვარიანტები (${items.length-1})</summary><div class="tiles">${items.slice(1).map(tile).join('')}</div></details>`:''}</div>`)}
+async function chooseOption(item,items,words){
+  const j=await api('/shop/api/choose',{sku:item.sku,quantity:item.quantity||1,alternatives:items.filter(i=>i.sku!==item.sku).map(i=>i.sku).slice(0,2),words});
+  const p=j.proposal;if(j.reply)aiText(j.reply);if(!p){if(!j.reply)aiText('მოთხოვნა ვერ გაიგზავნა.');return false}
+  if(p.status==='AWAITING_SHOPPER_CONFIRMATION'){
+    const w=await (await fetch('/w/shopper/state',{cache:'no-store'})).json();const v=w.proposals.find(x=>x.proposal_id===p.proposal_id);
+    if(v){const r=await api(`/w/shopper/p/${p.proposal_id}/confirm`,{authority_hash:v.authority_hash});if(r.detail)aiText(r.detail.message||'მოთხოვნა ვერ გაიგზავნა.')}
+  }
+  await poll(true);return true}
+
+function requestCard(v){
+  const editable=['AWAITING_SHOPPER_CONFIRMATION','AWAITING_PAYER_APPROVAL'].includes(v.status);
+  const alts=v.alternatives.filter(a=>a.eligible);
+  return `<div class="recommend-label">${esc(v.status_ka)}</div>${prodCard(v.quote)}<small class="offer-note">ფასი მიტანას მოიცავს</small>${editable&&alts.length?`<details class="other-options"><summary>სხვა ვარიანტები (${alts.length})</summary><p class="offer-note">არჩევით შეცვლით ამ მოთხოვნას.</p>${alts.map(a=>`${prodCard(a.quote)}<button class="btn soft" data-act="option" data-id="${v.proposal_id}" data-index="${a.index}" data-hash="${a.authority_hash}" data-current="${v.authority_hash}">ამ ვარიანტით შეცვლა</button>`).join('')}</details>`:''}`}
+function syncRequestCards(){for(const v of PROPS){let el=document.querySelector(`[data-request="${v.proposal_id}"]`);
+  if(!el&&!first&&seen[v.proposal_id])continue;
+  if(!el&&first&&!['AWAITING_PAYER_APPROVAL','AWAITING_SHOPPER_CONFIRMATION','AWAITING_SHOPPER_ACCEPTANCE'].includes(v.status))continue;
+  if(!el){ai(`<div class="request-summary" data-request="${v.proposal_id}"></div>`);el=document.querySelector(`[data-request="${v.proposal_id}"]`)}
+  const key=v.status+v.authority_hash+JSON.stringify(v.alternatives);if(el.dataset.version!==key){const open=el.querySelector('details')?.open;el.innerHTML=requestCard(v);if(open&&el.querySelector('details'))el.querySelector('details').open=true;el.dataset.version=key}}}
+
+// Tapping "შეკვეთა" on a tile is the User's own confirmation of that exact offer: the confirm goes browser → Wall.
+$('msgs').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b||busy)return;
+  if(b.dataset.sku){busy=true;const box=b.closest('.offer-set');box.querySelectorAll('button').forEach(x=>x.disabled=true);
+    try{const items=JSON.parse(box.dataset.items);const ok=await chooseOption(items.find(i=>i.sku===b.dataset.sku),items,box.dataset.words);if(!ok)box.querySelectorAll('button').forEach(x=>x.disabled=false)}
+    catch(_){aiText('ვერ მოხერხდა. სცადეთ თავიდან.');box.querySelectorAll('button').forEach(x=>x.disabled=false)}finally{busy=false}return}
+  if(b.dataset.act==='option'){busy=true;b.disabled=true;try{const r=await api(`/w/shopper/p/${b.dataset.id}/option`,{alt_index:+b.dataset.index,authority_hash:b.dataset.hash,current_hash:b.dataset.current});
+    if(r.detail)aiText(r.detail.message||'მოთხოვნა ვერ შეიცვალა.');else aiText('მოთხოვნა შეიცვალა. არჩეული ვარიანტი განახლებულია.');await poll(true)}
+    catch(_){aiText('კავშირი შეწყდა. სცადეთ თავიდან.')}finally{busy=false;b.disabled=false}return}
+  const id=b.dataset.id, act=b.dataset.act;if(!id)return;b.closest('.acts').querySelectorAll('button').forEach(x=>x.disabled=true);let r;
+  if(act==='confirm')r=await api(`/w/shopper/p/${id}/confirm`,{authority_hash:b.dataset.hash});
+  if(act==='no')r=await api(`/w/shopper/p/${id}/cancel`,{});
+  if(act==='accept')r=await api(`/w/shopper/p/${id}/suggestion`,{action:'accept',authority_hash:b.dataset.hash});
+  if(act==='keep')r=await api(`/w/shopper/p/${id}/suggestion`,{action:'keep'});
+  if(r&&r.detail)aiText(r.detail.message||'ვერ მოხერხდა.');poll()});
+
+// ---------------------------------------------------------------- order status from the Wall
+const SAY={
+  AWAITING_PAYER_APPROVAL:v=>['დასადასტურებლად გავგზავნე. ფული ჯერ არ ჩამოჭრილა.',['wait','ელოდება დადასტურებას']],
+  PAYMENT_PENDING:v=>[v.decision==='AUTO'?'ეს თქვენს მუდმივ სიაშია, ამიტომ დადასტურება არ დასჭირდა. გადახდა მუშავდება.':'დადასტურდა. გადახდა მუშავდება.',['wait','გადახდა მუშავდება']],
+  BANK_AUTH:v=>['დადასტურდა. გადახდა მუშავდება.',['wait','გადახდა მუშავდება']],
+  UNKNOWN:v=>['გადახდის სტატუსს ვამოწმებ. ორჯერ არაფერი ჩამოიჭრება.',['wait','მოწმდება']],
+  PAID:v=>[`გადახდილია. მიტანა: ${day(v.quote.delivery_date)}.`,['ok','გადახდილია']],
+  DECLINED:v=>['გადახდა ვერ შესრულდა. თანხა არ ჩამოჭრილა.',['bad','უარყოფილია']],
+  DECLINED_BY_PAYER:v=>['ეს შეკვეთა არ დადასტურდა. თანხა არ ჩამოჭრილა.',['bad','არ დადასტურდა']],
+  DENIED:v=>['ამის ყიდვა ვერ ხერხდება: '+(v.reasons_ka||[]).join('; '),['bad','დაიბლოკა']],
+  EXPIRED:v=>['მოთხოვნის ვადა გავიდა. თანხა არ ჩამოჭრილა.',['bad','ვადა გავიდა']],
+  CANCELED:v=>['შეკვეთა გაუქმდა.',['bad','გაუქმდა']],
+  REFUND_PENDING:v=>['თანხის დაბრუნება მუშავდება. დაბრუნდება იმავე ბარათზე.',['wait','ბრუნდება']],
+  REFUNDED:v=>['თანხა დაბრუნებულია.',['ok','დაბრუნებულია']],
+  RETURN_REVIEW:v=>['დაბრუნების მოთხოვნა მაღაზიას გადავეცი.',['wait','განიხილება']],
+  QUEUED:v=>['ღამის საათებია. მოთხოვნა დილით დამუშავდება.',['wait','დილით']]};
+const SHORT={AWAITING_PAYER_APPROVAL:['live','ელოდება დადასტურებას'],AWAITING_SHOPPER_ACCEPTANCE:['live','გელოდებათ თქვენ'],AWAITING_SHOPPER_CONFIRMATION:['live','გელოდებათ თქვენ'],
+  PAYMENT_PENDING:['live','გადახდა მუშავდება'],BANK_AUTH:['live','გადახდა მუშავდება'],UNKNOWN:['live','მოწმდება'],PAID:['','გადახდილია'],DECLINED:['','უარყოფილია'],
+  DECLINED_BY_PAYER:['','არ დადასტურდა'],DENIED:['','დაიბლოკა'],EXPIRED:['','ვადა გავიდა'],CANCELED:['','გაუქმდა'],REFUND_PENDING:['live','ბრუნდება'],REFUNDED:['','დაბრუნებულია'],RETURN_REVIEW:['live','განიხილება'],QUEUED:['live','დილით დამუშავდება']};
+function announce(v){const st=v.status;
+  if(st==='AWAITING_SHOPPER_ACCEPTANCE'){const d=v.quote.total-v.primary_quote.total;
+    ai(`<div class="b ai">შემოგთავაზეს სხვა ვარიანტი${d<0?', '+fmt(-d/100)+' ლარით იაფი':''}. ეთანხმებით?</div>${prodCard(v.quote)}
+      <div class="acts"><button class="btn primary" data-act="accept" data-id="${v.proposal_id}" data-hash="${v.authority_hash}">ვეთანხმები</button><button class="btn" data-act="keep" data-id="${v.proposal_id}">ჩემი არჩევანი</button></div>`);
+    speak('შემოგთავაზეს სხვა ვარიანტი. ეთანხმებით?');return}
+  if(st==='AWAITING_SHOPPER_CONFIRMATION'){ai(`<div class="b ai">ეს შევუკვეთო?</div>${prodCard(v.quote)}
+      <div class="acts"><button class="btn primary" data-act="confirm" data-id="${v.proposal_id}" data-hash="${v.authority_hash}">დიახ</button><button class="btn" data-act="no" data-id="${v.proposal_id}">არა</button></div>`);return}
+  const f=SAY[st];if(f){const[t,p]=f(v);aiText(t,p)}}
+function renderOrders(){const q=$('q').value.trim().toLowerCase();const day=new Date();day.setHours(0,0,0,0);
+  const list=PROPS.filter(v=>v.status!=='AWAITING_SHOPPER_CONFIRMATION'&&(!q||v.quote.lines[0].title_ka.toLowerCase().includes(q)));
+  const row=v=>{const s=SHORT[v.status]||['',v.status_ka];return `<div class="item${s[0]?' on':''}"><span class="t"><span>${esc(v.quote.lines[0].title_ka)}</span><small class="${s[0]}">${esc(s[1])}</small></span><span style="font-size:13px;color:var(--second)">${fmt(v.quote.total/100)} ₾</span></div>`};
+  const today=list.filter(v=>v.created_at*1000>=day), older=list.filter(v=>v.created_at*1000<day);
+  $('orders').innerHTML=(today.length?'<div class="label">დღეს</div>'+today.map(row).join(''):'')+(older.length?'<div class="label" style="margin-top:10px">ადრე</div>'+older.map(row).join(''):'')
+    +(list.length?'':'<p style="color:var(--muted);font-size:13px;margin:0 4px">შეკვეთები ჯერ არ არის</p>')}
+async function poll(force=false){if(busy&&!force)return;let r;try{r=await fetch('/w/shopper/state',{cache:'no-store'})}catch(_){return}
+  if(r.status===401){location.href='/enter/user';return}const j=await r.json();
+  if(j.ready!==READY){READY=j.ready;setReady()}
+  PROPS=j.proposals;renderOrders();syncRequestCards();
+  for(const v of [...j.proposals].reverse()){const prev=seen[v.proposal_id];seen[v.proposal_id]=v.status;
+    if(first||prev===v.status||(prev==='PAYMENT_PENDING'&&v.status==='BANK_AUTH'))continue;
+    announce(v)}
+  first=false}
+function setReady(){const off=!READY;$('text').disabled=off;$('toVoice').disabled=off;
+  if(off){$('msgs').innerHTML='<div class="empty"><div class="logo"></div><div>ადმინი ჯერ არ დაყენებულა. როგორც კი დაყენდება, აქ შეკვეთას შეძლებთ.</div></div>'}
+  else{$('msgs').innerHTML='';greet()}}
+
+$('composer').addEventListener('submit',e=>{e.preventDefault();send($('text').value)});
+async function restart(){await api('/shop/api/forget');$('msgs').innerHTML='';if(READY)greet();closeSide()}
+$('restart').addEventListener('click',restart);$('newBtn').addEventListener('click',restart);
+$('q').addEventListener('input',renderOrders);
+function closeSide(){$('side').classList.remove('open');$('scrim').classList.remove('open')}
+$('menuBtn').addEventListener('click',()=>{$('side').classList.add('open');$('scrim').classList.add('open')});$('scrim').addEventListener('click',closeSide);
+
+// ---------------------------------------------------------------- speech out (OpenAI TTS)
+let audio=null;
+async function speak(text){if(!INFO.voice||!text)return;try{const r=await fetch('/shop/api/tts',{method:'POST',headers:{'X-CSRF':INFO.csrf,'Content-Type':'application/json'},body:JSON.stringify({text:text.slice(0,600)})});
+  if(r.status!==200)return;const b=await r.blob();if(audio)audio.pause();audio=new Audio(URL.createObjectURL(b));audio.play().catch(()=>{})}catch(_){}}
+
+// ---------------------------------------------------------------- voice in: OpenAI transcription (recorded clip, stops on silence); Chrome ka-GE as fallback
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec=null, listening=false, finalText='', mic=null;
+function vState(on,label){listening=on;$('voiceBody').classList.toggle('paused',!on);$('vStatus').classList.toggle('off',!on);$('vStatusT').textContent=label||(on?'გისმენთ':'პაუზა');
+  $('vMic').setAttribute('aria-pressed',String(on));$('vMic').setAttribute('aria-label',on?'პაუზა':'მოსმენა')}
+function showSaid(t){const w=t.split(/\s+/);let k=-1,L=0;w.forEach((x,i)=>{if(x.length>L){L=x.length;k=i}});
+  $('said').innerHTML=w.map((x,i)=>i===k?`<em>${esc(x)}</em>`:esc(x)).join(' ')}
+function openVoice(){if(audio)audio.pause();$('chatView').hidden=true;$('voiceView').hidden=false;$('said').textContent='';$('vHint').textContent='თქვით, რა გჭირდებათ';startListen()}
+function closeVoice(){stopListen(true);$('voiceView').hidden=true;$('chatView').hidden=false;$('text').focus()}
+function startListen(){finalText='';
+  if(INFO.voice&&window.MediaRecorder){recStart();return}
+  if(SR){rec=new SR();rec.lang='ka-GE';rec.interimResults=true;rec.continuous=false;
+    rec.onresult=e=>{let t='';for(const r of e.results)t+=r[0].transcript;showSaid(t);if(e.results[e.results.length-1].isFinal)finalText=t};
+    rec.onerror=e=>{if(e.error==='not-allowed'){$('vHint').textContent='მიკროფონზე წვდომა არ არის';vState(false,'გამორთულია')}};
+    rec.onend=()=>{rec=null;if(finalText){done(finalText)}else if(listening){vState(false)}};
+    try{rec.start();vState(true)}catch(_){vState(false)}return}
+  $('vHint').textContent='ამ ბრაუზერში ხმით შეყვანა მიუწვდომელია. დაწერეთ ტექსტით.';vState(false,'მიუწვდომელია')}
+function stopListen(discard){if(discard)finalText='';if(rec){try{discard?rec.abort():rec.stop()}catch(_){}}if(mic)recStop(discard);vState(false)}
+function done(text){vState(false,'გავიგე');$('vHint').textContent='გავიგე';setTimeout(()=>{if($('voiceView').hidden)return;closeVoice();send(text)},1100)}
+$('vMic').addEventListener('click',()=>{if(listening)stopListen(false);else{$('said').textContent='';startListen()}});
+$('vEnd').addEventListener('click',closeVoice);$('vChat').addEventListener('click',closeVoice);$('vBack').addEventListener('click',closeVoice);
+$('toVoice').addEventListener('click',openVoice);
+
+// Record with MediaRecorder; a level meter ends the clip after ~1.3 s of silence once speech was heard (max 20 s).
+async function recStart(){let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}})}
+  catch(_){$('vHint').textContent='მიკროფონზე წვდომა არ არის';vState(false,'გამორთულია');return}
+  const type=['audio/webm;codecs=opus','audio/webm','audio/mp4','audio/ogg'].find(x=>MediaRecorder.isTypeSupported(x))||'';
+  const mr=new MediaRecorder(stream,type?{mimeType:type}:undefined);const chunks=[];mr.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+  const ctx=new (window.AudioContext||window.webkitAudioContext)();const an=ctx.createAnalyser();an.fftSize=1024;ctx.createMediaStreamSource(stream).connect(an);
+  const buf=new Float32Array(an.fftSize);const t0=Date.now();let heard=false,quietSince=0;
+  mic={stream,ctx,mr,chunks,discard:false,timer:setInterval(()=>{an.getFloatTimeDomainData(buf);let s=0;for(const v of buf)s+=v*v;const rms=Math.sqrt(s/buf.length);
+    if(rms>0.02){heard=true;quietSince=0}else if(heard){quietSince=quietSince||Date.now();if(Date.now()-quietSince>1300)recStop(false)}
+    if(!heard&&Date.now()-t0>9000)recStop(true,'ვერ გაგიგეთ. დააჭირეთ მიკროფონს და თქვით ხელახლა.');
+    if(Date.now()-t0>20000)recStop(false)},100)};
+  mr.onstop=()=>recSend(mr.mimeType||type||'audio/webm',chunks);mr.start(250);vState(true,'გისმენთ');$('vHint').textContent='თქვით, რა გჭირდებათ'}
+function recStop(discard,hint){const m=mic;mic=null;if(!m)return;clearInterval(m.timer);m.discard=discard;
+  try{m.mr.state!=='inactive'&&(m.mr.onstop=discard?null:m.mr.onstop,m.mr.stop())}catch(_){}m.stream.getTracks().forEach(t=>t.stop());m.ctx.close().catch(()=>{});
+  if(discard){vState(false);if(hint)$('vHint').textContent=hint}else{vState(false,'ვამუშავებ…');$('vHint').textContent='ვამუშავებ…'}}
+async function recSend(mime,chunks){const blob=new Blob(chunks,{type:mime});
+  try{const res=await fetch('/shop/api/stt',{method:'POST',headers:{'X-CSRF':INFO.csrf,'Content-Type':mime.split(';')[0]},body:blob});const j=await res.json().catch(()=>({}));
+    if(j.ok&&j.text){showSaid(j.text);done(j.text)}else{$('vHint').textContent='ვერ გავიგე. სცადეთ თავიდან.';vState(false)}}
+  catch(_){$('vHint').textContent='კავშირი ვერ მოხერხდა. სცადეთ თავიდან.';vState(false)}}
+
+(async()=>{const r=await fetch('/shop/api/info');if(r.status===401){location.href='/enter/user';return}INFO=await r.json();
+  if(INFO.name){document.querySelector('.profile b').textContent=INFO.name;document.querySelector('.profile .av').textContent=INFO.name[0]}
+  await poll();setInterval(poll,2000)})();
+</script>
+</body>
+</html>
