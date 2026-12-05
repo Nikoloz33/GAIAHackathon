@@ -180,7 +180,7 @@ def create_app(backend: Backend | None = None, store: DocStore | None = None) ->
 
     @app.post("/logout/{role}")
     async def logout(role: str):
-        resp = RedirectResponse("/", status_code=303)
+        resp = RedirectResponse(f"/enter/{role}" if role in COOKIE else "/", status_code=303)
         resp.delete_cookie(COOKIE.get(role, ""))
         return resp
 

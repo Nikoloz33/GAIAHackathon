@@ -17,7 +17,7 @@
       <label class="sr" for="q">შეკვეთების ძებნა</label><input id="q" placeholder="შეკვეთების ძებნა" autocomplete="off"></div>
     <div class="sec" id="orders"></div>
     <div class="grow"></div>
-    <div class="profile"><div class="av">U</div><b>User</b></div>
+    <div class="profile"><div class="av">U</div><b>User</b><form method="post" action="/logout/user" style="margin:0"><button class="iconbtn switch" type="submit" aria-label="ანგარიშის შეცვლა" title="ანგარიშის შეცვლა"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 3l4 4-4 4M20 7H8M8 21l-4-4 4-4M4 17h12"/></svg></button></form></div>
   </aside>
 
   <main class="main" id="chatView">
@@ -92,9 +92,9 @@ async function send(text){text=(text||'').trim();if(!text||busy||!READY)return;b
 function showOptions(items,meta={}){if(!items.length)return;
   const tile=i=>`<div class="tile"><div class="ph"><img src="${esc(i.image_url)}" alt=""><span class="shop">${esc(i.shop)}</span></div><span class="n">${esc(i.title_ka)}</span><span class="s">მიტანა ${esc(day(i.delivery_date))} · მიტანა ფასშია</span><span class="p">${fmt(i.total_gel)} ₾</span><button class="go" data-sku="${esc(i.sku)}">მოთხოვნის გაგზავნა</button></div>`;
   ai(`<div class="offer-set" data-items="${esc(JSON.stringify(items))}" data-words="${esc(lastWords)}"><div class="recommend-label">${esc(meta.note_ka||(meta.related?'ხელმისაწვდომი მსგავსი პროდუქტები':'საუკეთესო ფასი მიტანით'))}</div><div class="tiles">${tile(items[0])}</div>${items.length>1?`<details class="other-options" ${meta.related?'open':''}><summary>სხვა ვარიანტები (${items.length-1})</summary><div class="tiles">${items.slice(1).map(tile).join('')}</div></details>`:''}</div>`)}
-async function chooseOption(item,items,words){
+async function chooseOption(item,items,words,t){
   const j=await api('/shop/api/choose',{sku:item.sku,quantity:item.quantity||1,alternatives:items.filter(i=>i.sku!==item.sku).map(i=>i.sku).slice(0,2),words});
-  const p=j.proposal;if(j.reply)aiText(j.reply);if(!p){if(!j.reply)aiText('მოთხოვნა ვერ გაიგზავნა.');return false}
+  if(t)t.remove();const p=j.proposal;if(j.reply)aiText(j.reply);if(!p){if(!j.reply)aiText('მოთხოვნა ვერ გაიგზავნა.');return false}
   if(p.status==='AWAITING_SHOPPER_CONFIRMATION'){
     const w=await (await fetch('/w/shopper/state',{cache:'no-store'})).json();const v=w.proposals.find(x=>x.proposal_id===p.proposal_id);
     if(v){const r=await api(`/w/shopper/p/${p.proposal_id}/confirm`,{authority_hash:v.authority_hash});if(r.detail)aiText(r.detail.message||'მოთხოვნა ვერ გაიგზავნა.')}
@@ -114,8 +114,11 @@ function syncRequestCards(){for(const v of PROPS){let el=document.querySelector(
 // Tapping "შეკვეთა" on a tile is the User's own confirmation of that exact offer: the confirm goes browser → Wall.
 $('msgs').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b||busy)return;
   if(b.dataset.sku){busy=true;const box=b.closest('.offer-set');box.querySelectorAll('button').forEach(x=>x.disabled=true);
-    try{const items=JSON.parse(box.dataset.items);const ok=await chooseOption(items.find(i=>i.sku===b.dataset.sku),items,box.dataset.words);if(!ok)box.querySelectorAll('button').forEach(x=>x.disabled=false)}
-    catch(_){aiText('ვერ მოხერხდა. სცადეთ თავიდან.');box.querySelectorAll('button').forEach(x=>x.disabled=false)}finally{busy=false}return}
+    const label=b.innerHTML;b.classList.add('loading');b.innerHTML='<span class="btn-spin" aria-hidden="true"></span>იგზავნება…';const t=typing();
+    const reset=()=>{b.classList.remove('loading');b.innerHTML=label;box.querySelectorAll('button').forEach(x=>x.disabled=false)};
+    try{const items=JSON.parse(box.dataset.items);const ok=await chooseOption(items.find(i=>i.sku===b.dataset.sku),items,box.dataset.words,t);
+      if(ok){b.classList.remove('loading');b.textContent='გაიგზავნა ✓'}else reset()}
+    catch(_){t.remove();aiText('ვერ მოხერხდა. სცადეთ თავიდან.');reset()}finally{t.remove();busy=false}return}
   if(b.dataset.act==='option'){busy=true;b.disabled=true;try{const r=await api(`/w/shopper/p/${b.dataset.id}/option`,{alt_index:+b.dataset.index,authority_hash:b.dataset.hash,current_hash:b.dataset.current});
     if(r.detail)aiText(r.detail.message||'მოთხოვნა ვერ შეიცვალა.');else aiText('მოთხოვნა შეიცვალა. არჩეული ვარიანტი განახლებულია.');await poll(true)}
     catch(_){aiText('კავშირი შეწყდა. სცადეთ თავიდან.')}finally{busy=false;b.disabled=false}return}
@@ -206,7 +209,9 @@ $('vMic').addEventListener('click',()=>{if(listening)stopListen(false);else{$('s
 $('vEnd').addEventListener('click',closeVoice);$('vChat').addEventListener('click',closeVoice);$('vBack').addEventListener('click',closeVoice);
 $('toVoice').addEventListener('click',openVoice);
 
-// Record with MediaRecorder; a level meter ends the clip after ~1.3 s of silence once speech was heard (max 20 s).
+// Record with MediaRecorder; a level meter ends the clip after ~2.5 s of silence once speech was heard (max 45 s).
+// Hysteresis: speech starts above 0.02 RMS but only counts as silence below 0.01, so soft words and short pauses don't end the clip.
+const SILENCE_MS=2500, MAX_MS=45000;
 async function recStart(){let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}})}
   catch(_){$('vHint').textContent='მიკროფონზე წვდომა არ არის';vState(false,'გამორთულია');return}
   const type=['audio/webm;codecs=opus','audio/webm','audio/mp4','audio/ogg'].find(x=>MediaRecorder.isTypeSupported(x))||'';
@@ -214,9 +219,9 @@ async function recStart(){let stream;try{stream=await navigator.mediaDevices.get
   const ctx=new (window.AudioContext||window.webkitAudioContext)();const an=ctx.createAnalyser();an.fftSize=1024;ctx.createMediaStreamSource(stream).connect(an);
   const buf=new Float32Array(an.fftSize);const t0=Date.now();let heard=false,quietSince=0;
   mic={stream,ctx,mr,chunks,discard:false,timer:setInterval(()=>{an.getFloatTimeDomainData(buf);let s=0;for(const v of buf)s+=v*v;const rms=Math.sqrt(s/buf.length);
-    if(rms>0.02){heard=true;quietSince=0}else if(heard){quietSince=quietSince||Date.now();if(Date.now()-quietSince>1300)recStop(false)}
+    if(rms>(heard?0.01:0.02)){heard=true;quietSince=0}else if(heard){quietSince=quietSince||Date.now();if(Date.now()-quietSince>SILENCE_MS)recStop(false)}
     if(!heard&&Date.now()-t0>9000)recStop(true,'ვერ გაგიგეთ. დააჭირეთ მიკროფონს და თქვით ხელახლა.');
-    if(Date.now()-t0>20000)recStop(false)},100)};
+    if(Date.now()-t0>MAX_MS)recStop(false)},100)};
   mr.onstop=()=>recSend(mr.mimeType||type||'audio/webm',chunks);mr.start(250);vState(true,'გისმენთ');$('vHint').textContent='თქვით, რა გჭირდებათ'}
 function recStop(discard,hint){const m=mic;mic=null;if(!m)return;clearInterval(m.timer);m.discard=discard;
   try{m.mr.state!=='inactive'&&(m.mr.onstop=discard?null:m.mr.onstop,m.mr.stop())}catch(_){}m.stream.getTracks().forEach(t=>t.stop());m.ctx.close().catch(()=>{});
