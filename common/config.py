@@ -1,0 +1,62 @@
+"""Central settings, read from environment / .env. One place, every service."""
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PRODUCT_NAME = "Mandati"  # rename here (+ UI strings in ui/src/i18n)
+PRODUCT_NAME_KA = "მანდატი"
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ROOT / ".env", env_file_encoding="utf-8", extra="ignore")
+
+    # LLM (provider agnostic)
+    llm_provider: str = "openai"
+    llm_model: str = "gpt-4.1"
+    llm_base_url: str | None = None
+    llm_temperature: float = 0.3
+    llm_max_tokens: int = 1500
+    openai_api_key: str | None = None
+    anthropic_api_key: str | None = None
+
+    # Service URLs
+    tbc_base_url: str = "http://localhost:8001"
+    control_url: str = "http://localhost:8002"
+    merchants_url: str = "http://localhost:8003"
+    agent_url: str = "http://localhost:8004"
+    notifier_url: str = "http://localhost:8005"
+
+    # Mock tPay credentials (mock only)
+    tpay_api_key: str = "mock-apikey-change-me"
+    tpay_client_id: str = "mock-merchant"
+    tpay_client_secret: str = "mock-secret-change-me"
+
+    service_shared_secret: str = "dev-only-shared-secret"
+    keys_dir: str = ".keys"
+    data_dir: str = "data"
+
+    demo_mode: bool = True
+    demo_veto_window_seconds: int | None = 90
+    mock_callback_delay_seconds: float = 1.0
+    voice_enabled: bool = False
+    timezone: str = "Asia/Tbilisi"
+
+    @property
+    def keys_path(self) -> Path:
+        p = Path(self.keys_dir)
+        return p if p.is_absolute() else ROOT / p
+
+    @property
+    def data_path(self) -> Path:
+        p = Path(self.data_dir)
+        return p if p.is_absolute() else ROOT / p
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
