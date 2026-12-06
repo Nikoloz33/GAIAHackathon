@@ -69,6 +69,15 @@ class Settings(BaseSettings):
     voice_stt_model: str = "gpt-4o-transcribe"
     voice_tts_model: str = "gpt-4o-mini-tts"
     voice_tts_voice: str = "coral"
+    # Spoken replies on the spender page. auto = Gemini when GEMINI_API_KEY is set, else off. Speech-to-text stays OpenAI.
+    tts_provider: str = "auto"  # auto | gemini | off
+    gemini_api_key: str | None = None
+    gemini_tts_model: str = "gemini-3.8-flash-tts"  # faster, lighter: gemini-3.8-flash-lite-tts
+    gemini_tts_voice: str = "Sulafat"  # one fixed voice for every chunk, so it never changes mid-reply
+    gemini_tts_temperature: float = 0.3  # low = steadier delivery from chunk to chunk
+    # Mic input (speech-to-text). auto = Gemini when GEMINI_API_KEY is set, else OpenAI (gpt-4o-transcribe).
+    stt_provider: str = "auto"  # auto | gemini | openai
+    gemini_stt_model: str = "gemini-3.8-flash"
     timezone: str = "Asia/Tbilisi"
 
     @property

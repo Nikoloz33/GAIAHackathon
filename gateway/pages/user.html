@@ -5,13 +5,14 @@
 <title>მანდატი · ყიდვა</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Noto+Sans+Georgian:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/app.css"><link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/app.css?v=4"><link rel="icon" href="/static/icon.svg">
 </head>
 <body>
 <div class="layout">
   <div class="scrim" id="scrim"></div>
   <aside class="side" id="side" aria-label="შეკვეთები">
-    <div class="logo" aria-hidden="true"></div>
+    <div class="side-top"><div class="logo" aria-hidden="true"></div>
+      <button class="iconbtn side-close" aria-label="მენიუს დახურვა" title="მენიუს დახურვა"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M15 10l-2 2 2 2"/></svg></button></div>
     <button class="btn newbtn" id="newBtn"><span style="font-size:18px;line-height:1" aria-hidden="true">+</span>ახალი შეკვეთა</button>
     <div class="search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
       <label class="sr" for="q">შეკვეთების ძებნა</label><input id="q" placeholder="შეკვეთების ძებნა" autocomplete="off"></div>
@@ -21,8 +22,9 @@
   </aside>
 
   <main class="main" id="chatView">
-    <header class="hdr"><button class="iconbtn menu-btn" id="menuBtn" aria-label="მენიუ"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <header class="hdr"><button class="iconbtn menu-btn" id="menuBtn" aria-label="მენიუს გახსნა" title="მენიუს გახსნა"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M13 10l2 2-2 2"/></svg></button>
       <h1>ახალი შეკვეთა</h1>
+      <button class="iconbtn" id="mute" hidden aria-pressed="false" aria-label="ხმოვანი პასუხები" title="ხმოვანი პასუხები"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4z"/><path class="on" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path class="off" d="M16 9l5 6M21 9l-5 6"/></svg></button>
       <button class="iconbtn" id="restart" aria-label="თავიდან დაწყება"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button></header>
     <div class="scroll" id="scroll"><div class="col msgs" id="msgs" aria-live="polite"></div></div>
     <form class="composer" id="composer"><div class="col">
@@ -57,6 +59,8 @@
   </main>
 </div>
 
+<script src="/static/side.js?v=1"></script>
+<script src="/static/speech.js?v=2"></script>
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -74,27 +78,49 @@ $('gb').innerHTML=[...Array(6)].map((_,i)=>`<ellipse cx="200" cy="200" rx="140" 
 // ---------------------------------------------------------------- messages
 function scrollEnd(){const s=$('scroll');requestAnimationFrame(()=>s.scrollTop=s.scrollHeight)}
 function me(text){$('msgs').insertAdjacentHTML('beforeend',`<div class="b me">${esc(text)}</div><div class="time r">${now()}</div>`);scrollEnd()}
-function ai(html){$('msgs').insertAdjacentHTML('beforeend',`<div class="row-ai"><div class="orb" aria-hidden="true"></div><div class="body">${html}</div></div><div class="time l">${now()}</div>`);scrollEnd()}
+// The logo shows once per run of AI boxes: a box that directly follows another AI box (no User message between) gets a hidden one.
+function orb(){let l=$('msgs').lastElementChild;if(l&&l.classList.contains('time'))l=l.previousElementSibling;
+  return `<div class="orb${l&&l.classList.contains('row-ai')?' ghost':''}" aria-hidden="true"></div>`}
+function ai(html){$('msgs').insertAdjacentHTML('beforeend',`<div class="row-ai">${orb()}<div class="body">${html}</div></div><div class="time l">${now()}</div>`);scrollEnd()}
 function aiText(t,pill){ai(`<div class="b ai">${esc(t)}${pill?`<br><span class="pill ${pill[0]}" style="margin-top:10px"><span class="dot"></span>${esc(pill[1])}</span>`:''}</div>`)}
-function typing(){const d=document.createElement('div');d.className='row-ai';d.innerHTML='<div class="orb"></div><div class="b ai typing"><i></i><i></i><i></i></div>';$('msgs').appendChild(d);scrollEnd();return d}
+function typing(){const d=document.createElement('div');d.className='row-ai';d.innerHTML=orb()+'<div class="b ai typing"><i></i><i></i><i></i></div>';$('msgs').appendChild(d);scrollEnd();return d}
 function prodCard(q){const l=q.lines[0];return `<div class="prodcard"><img src="${esc(l.image_url||IMG[l.sku]||'/static/icon.svg')}" alt=""><div class="t"><b>${esc(l.title_ka)}${l.quantity>1?' × '+l.quantity:''}</b><small>მიტანა ${esc(day(q.delivery_date))}</small></div><div class="p">${fmt(q.total/100)} ₾</div></div>`}
 function greet(){aiText('გამარჯობა! რა გჭირდებათ? შეგიძლიათ დაწეროთ ან მიკროფონით თქვათ.')}
 
 async function api(path,body){const r=await fetch(path,{method:'POST',headers:{'X-CSRF':INFO.csrf,'Content-Type':'application/json'},body:JSON.stringify(body||{})});
   if(r.status===401){location.href='/enter/user';return {}} let j={};try{j=await r.json()}catch(_){}return j}
 
-async function send(text){text=(text||'').trim();if(!text||busy||!READY)return;busy=true;lastWords=text;me(text);$('text').value='';const t=typing();
-  try{const j=await api('/shop/api/chat',{text});t.remove();if(j.reply)aiText(j.reply);
+// ---------------------------------------------------------------- streamed, spoken replies (/static/speech.js)
+// A reply bubble is added (hidden) when its first words arrive, so it keeps its place above cards that come later;
+// it appears, and the typing dots go, when its first chunk starts playing (or typing out, without voice).
+function liveBubble(t){ai('<div class="b ai"></div>');const rows=$('msgs').querySelectorAll('.row-ai'),row=rows[rows.length-1],time=row.nextElementSibling;
+  row.hidden=time.hidden=true;const el=row.querySelector('.b.ai');
+  el.addEventListener('reveal',()=>{if(row.hidden){if(t)t.remove();row.hidden=time.hidden=false;
+    let p=row.previousElementSibling;while(p&&p.hidden)p=p.previousElementSibling;if(p&&p.classList.contains('time'))p=p.previousElementSibling;
+    row.querySelector('.orb').classList.toggle('ghost',!!(p&&p.classList.contains('row-ai')))}scrollEnd()});return el}
+function aiSay(text,t){const r=Speech.reply(()=>liveBubble(t));r.end(text);return r}
+// POST the message, read the SSE: delta / break while the agent writes, then one `result`.
+async function streamChat(text,rep){const r=await fetch('/shop/api/chat/stream',{method:'POST',headers:{'X-CSRF':INFO.csrf,'Content-Type':'application/json'},body:JSON.stringify({text})});
+  if(r.status===401){location.href='/enter/user';return {}}if(!r.ok||!r.body)throw new Error('chat '+r.status);
+  const rd=r.body.getReader(),dec=new TextDecoder();let buf='',result={};
+  for(;;){const{value,done}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
+    while((i=buf.indexOf('\n\n'))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+2);if(!line.startsWith('data:'))continue;let ev;try{ev=JSON.parse(line.slice(5))}catch(_){continue}
+      if(ev.type==='delta')rep.push(ev.text);else if(ev.type==='break')rep.brk();else if(ev.type==='result')result=ev}}
+  return result}
+
+async function send(text){text=(text||'').trim();if(!text||busy||!READY)return;Speech.stop();busy=true;lastWords=text;me(text);$('text').value='';const t=typing();
+  const rep=Speech.reply(()=>liveBubble(t));
+  try{const j=await streamChat(text,rep);rep.end(j.reply);if(!rep.text())t.remove();
     const events=j.events||[], hasProposal=events.some(ev=>ev.type==='proposal');
     const ev=events.filter(e=>e.type==='options').at(-1);
     if(ev&&!hasProposal){if(ev.submit_request&&ev.items.length)await chooseOption(ev.items[0],ev.items,text);else showOptions(ev.items,ev)}
-    await poll(true)}catch(e){t.remove();aiText('კავშირი შეწყდა. სცადეთ თავიდან.')}finally{busy=false}}
+    await poll(true)}catch(e){rep.end();t.remove();aiText('კავშირი შეწყდა. სცადეთ თავიდან.')}finally{busy=false}}
 function showOptions(items,meta={}){if(!items.length)return;
   const tile=i=>`<div class="tile"><div class="ph"><img src="${esc(i.image_url)}" alt=""><span class="shop">${esc(i.shop)}</span></div><span class="n">${esc(i.title_ka)}</span><span class="s">მიტანა ${esc(day(i.delivery_date))} · მიტანა ფასშია</span><span class="p">${fmt(i.total_gel)} ₾</span><button class="go" data-sku="${esc(i.sku)}">მოთხოვნის გაგზავნა</button></div>`;
-  ai(`<div class="offer-set" data-items="${esc(JSON.stringify(items))}" data-words="${esc(lastWords)}"><div class="recommend-label">${esc(meta.note_ka||(meta.related?'ხელმისაწვდომი მსგავსი პროდუქტები':'საუკეთესო ფასი მიტანით'))}</div><div class="tiles">${tile(items[0])}</div>${items.length>1?`<details class="other-options" ${meta.related?'open':''}><summary>სხვა ვარიანტები (${items.length-1})</summary><div class="tiles">${items.slice(1).map(tile).join('')}</div></details>`:''}</div>`)}
+  ai(`<div class="offer-set" data-items="${esc(JSON.stringify(items))}" data-words="${esc(lastWords)}"><div class="recommend-label">${esc(meta.note_ka||(meta.related?'ხელმისაწვდომი მსგავსი პროდუქტები':'საუკეთესო ფასი მიტანით'))}</div><div class="tiles">${tile(items[0])}</div>${items.length>1?`<details class="other-options"><summary>სხვა ვარიანტები (${items.length-1})</summary><div class="tiles">${items.slice(1).map(tile).join('')}</div></details>`:''}</div>`)}
 async function chooseOption(item,items,words,t){
   const j=await api('/shop/api/choose',{sku:item.sku,quantity:item.quantity||1,alternatives:items.filter(i=>i.sku!==item.sku).map(i=>i.sku).slice(0,2),words});
-  if(t)t.remove();const p=j.proposal;if(j.reply)aiText(j.reply);if(!p){if(!j.reply)aiText('მოთხოვნა ვერ გაიგზავნა.');return false}
+  const p=j.proposal;if(j.reply)aiSay(j.reply,t);else if(t)t.remove();if(!p){if(!j.reply)aiText('მოთხოვნა ვერ გაიგზავნა.');return false}
   if(p.status==='AWAITING_SHOPPER_CONFIRMATION'){
     const w=await (await fetch('/w/shopper/state',{cache:'no-store'})).json();const v=w.proposals.find(x=>x.proposal_id===p.proposal_id);
     if(v){const r=await api(`/w/shopper/p/${p.proposal_id}/confirm`,{authority_hash:v.authority_hash});if(r.detail)aiText(r.detail.message||'მოთხოვნა ვერ გაიგზავნა.')}
@@ -119,9 +145,11 @@ $('msgs').addEventListener('click',async e=>{const b=e.target.closest('button');
     try{const items=JSON.parse(box.dataset.items);const ok=await chooseOption(items.find(i=>i.sku===b.dataset.sku),items,box.dataset.words,t);
       if(ok){b.classList.remove('loading');b.textContent='გაიგზავნა ✓'}else reset()}
     catch(_){t.remove();aiText('ვერ მოხერხდა. სცადეთ თავიდან.');reset()}finally{t.remove();busy=false}return}
-  if(b.dataset.act==='option'){busy=true;b.disabled=true;try{const r=await api(`/w/shopper/p/${b.dataset.id}/option`,{alt_index:+b.dataset.index,authority_hash:b.dataset.hash,current_hash:b.dataset.current});
-    if(r.detail)aiText(r.detail.message||'მოთხოვნა ვერ შეიცვალა.');else aiText('მოთხოვნა შეიცვალა. არჩეული ვარიანტი განახლებულია.');await poll(true)}
-    catch(_){aiText('კავშირი შეწყდა. სცადეთ თავიდან.')}finally{busy=false;b.disabled=false}return}
+  if(b.dataset.act==='option'){busy=true;const box=b.closest('.request-summary');box.querySelectorAll('button').forEach(x=>x.disabled=true);
+    const label=b.innerHTML;b.classList.add('loading');b.innerHTML='<span class="btn-spin" aria-hidden="true"></span>იცვლება…';const t=typing();
+    try{const r=await api(`/w/shopper/p/${b.dataset.id}/option`,{alt_index:+b.dataset.index,authority_hash:b.dataset.hash,current_hash:b.dataset.current});t.remove();
+      if(r.detail)aiText(r.detail.message||'მოთხოვნა ვერ შეიცვალა.');else aiSay(r.reply||'მოთხოვნა შეიცვალა: წინა გაუქმდა, არჩეული ვარიანტი გაიგზავნა.');await poll(true)}
+    catch(_){t.remove();aiText('კავშირი შეწყდა. სცადეთ თავიდან.')}finally{busy=false;if(b.isConnected){b.classList.remove('loading');b.innerHTML=label;box.querySelectorAll('button').forEach(x=>x.disabled=false)}}return}
   const id=b.dataset.id, act=b.dataset.act;if(!id)return;b.closest('.acts').querySelectorAll('button').forEach(x=>x.disabled=true);let r;
   if(act==='confirm')r=await api(`/w/shopper/p/${id}/confirm`,{authority_hash:b.dataset.hash});
   if(act==='no')r=await api(`/w/shopper/p/${id}/cancel`,{});
@@ -132,7 +160,8 @@ $('msgs').addEventListener('click',async e=>{const b=e.target.closest('button');
 // ---------------------------------------------------------------- order status from the Wall
 const SAY={
   AWAITING_PAYER_APPROVAL:v=>['დასადასტურებლად გავგზავნე. ფული ჯერ არ ჩამოჭრილა.',['wait','ელოდება დადასტურებას']],
-  PAYMENT_PENDING:v=>[v.decision==='AUTO'?'ეს თქვენს მუდმივ სიაშია, ამიტომ დადასტურება არ დასჭირდა. გადახდა მუშავდება.':'დადასტურდა. გადახდა მუშავდება.',['wait','გადახდა მუშავდება']],
+  PAYMENT_PENDING:v=>[v.decision==='AUTO'?'ეს თქვენს მუდმივ სიაშია, ამიტომ დადასტურება არ დასჭირდა. გადახდა მუშავდება.'
+    :v.decision==='AUTO_WITH_VETO'?'შეკვეთა ავტომატურად გაფორმდა — ლიმიტის ფარგლებშია. გადახდა მუშავდება.':'დადასტურდა. გადახდა მუშავდება.',['wait','გადახდა მუშავდება']],
   BANK_AUTH:v=>['დადასტურდა. გადახდა მუშავდება.',['wait','გადახდა მუშავდება']],
   UNKNOWN:v=>['გადახდის სტატუსს ვამოწმებ. ორჯერ არაფერი ჩამოიჭრება.',['wait','მოწმდება']],
   PAID:v=>[`გადახდილია. მიტანა: ${day(v.quote.delivery_date)}.`,['ok','გადახდილია']],
@@ -174,11 +203,10 @@ function setReady(){const off=!READY;$('text').disabled=off;$('toVoice').disable
   else{$('msgs').innerHTML='';greet()}}
 
 $('composer').addEventListener('submit',e=>{e.preventDefault();send($('text').value)});
-async function restart(){await api('/shop/api/forget');$('msgs').innerHTML='';if(READY)greet();closeSide()}
+async function restart(){Speech.stop();await api('/shop/api/forget');$('msgs').innerHTML='';if(READY)greet();closeOverlay()}
 $('restart').addEventListener('click',restart);$('newBtn').addEventListener('click',restart);
 $('q').addEventListener('input',renderOrders);
-function closeSide(){$('side').classList.remove('open');$('scrim').classList.remove('open')}
-$('menuBtn').addEventListener('click',()=>{$('side').classList.add('open');$('scrim').classList.add('open')});$('scrim').addEventListener('click',closeSide);
+// sidebar open/close: /static/side.js
 
 // Replies are text only: no text-to-speech.
 // ---------------------------------------------------------------- voice in: OpenAI transcription (recorded clip, stops on silence); Chrome ka-GE as fallback
@@ -221,13 +249,27 @@ async function recStart(){let stream;try{stream=await navigator.mediaDevices.get
 function recStop(discard,hint){const m=mic;mic=null;if(!m)return;clearInterval(m.timer);m.discard=discard;
   try{m.mr.state!=='inactive'&&(m.mr.onstop=discard?null:m.mr.onstop,m.mr.stop())}catch(_){}m.stream.getTracks().forEach(t=>t.stop());m.ctx.close().catch(()=>{});
   if(discard){vState(false);if(hint)$('vHint').textContent=hint}else{vState(false,'ვამუშავებ…');$('vHint').textContent='ვამუშავებ…'}}
-async function recSend(mime,chunks){const blob=new Blob(chunks,{type:mime});
-  try{const res=await fetch('/shop/api/stt',{method:'POST',headers:{'X-CSRF':INFO.csrf,'Content-Type':mime.split(';')[0]},body:blob});const j=await res.json().catch(()=>({}));
+// The recorder gives webm/opus (Chrome) or mp4; speech-to-text gets 16 kHz mono WAV, a format every provider accepts.
+async function toWav(blob){const raw=await blob.arrayBuffer();const C=window.AudioContext||window.webkitAudioContext;const tmp=new C();
+  let src;try{src=await tmp.decodeAudioData(raw)}finally{tmp.close().catch(()=>{})}
+  const rate=16000,len=Math.ceil(src.duration*rate),off=new OfflineAudioContext(1,len,rate),n=off.createBufferSource();n.buffer=src;n.connect(off.destination);n.start();
+  const pcm=(await off.startRendering()).getChannelData(0),out=new DataView(new ArrayBuffer(44+pcm.length*2));
+  const str=(o,s)=>{for(let i=0;i<s.length;i++)out.setUint8(o+i,s.charCodeAt(i))};
+  str(0,'RIFF');out.setUint32(4,36+pcm.length*2,true);str(8,'WAVE');str(12,'fmt ');out.setUint32(16,16,true);out.setUint16(20,1,true);out.setUint16(22,1,true);
+  out.setUint32(24,rate,true);out.setUint32(28,rate*2,true);out.setUint16(32,2,true);out.setUint16(34,16,true);str(36,'data');out.setUint32(40,pcm.length*2,true);
+  for(let i=0;i<pcm.length;i++){const v=Math.max(-1,Math.min(1,pcm[i]));out.setInt16(44+i*2,v<0?v*0x8000:v*0x7FFF,true)}
+  return new Blob([out],{type:'audio/wav'})}
+async function recSend(mime,chunks){let blob=new Blob(chunks,{type:mime}),type=mime.split(';')[0];
+  try{blob=await toWav(blob);type='audio/wav'}catch(_){}  // can't decode here: send the original clip
+  try{const res=await fetch('/shop/api/stt',{method:'POST',headers:{'X-CSRF':INFO.csrf,'Content-Type':type},body:blob});const j=await res.json().catch(()=>({}));
     if(j.ok&&j.text){showSaid(j.text);done(j.text)}else{$('vHint').textContent='ვერ გავიგე. სცადეთ თავიდან.';vState(false)}}
   catch(_){$('vHint').textContent='კავშირი ვერ მოხერხდა. სცადეთ თავიდან.';vState(false)}}
 
 (async()=>{const r=await fetch('/shop/api/info');if(r.status===401){location.href='/enter/user';return}INFO=await r.json();
   if(INFO.name){document.querySelector('.profile b').textContent=INFO.name;document.querySelector('.profile .av').textContent=INFO.name[0]}
+  Speech.init({csrf:INFO.csrf,tts:!!INFO.tts});
+  if(INFO.tts){const m=$('mute'),show=()=>{m.setAttribute('aria-pressed',String(!Speech.on));m.title=m.ariaLabel=Speech.on?'ხმის გამორთვა':'ხმის ჩართვა'};
+    m.hidden=false;show();m.addEventListener('click',()=>{Speech.setMuted(Speech.on);show()})}
   await poll();setInterval(poll,2000)})();
 </script>
 </body>

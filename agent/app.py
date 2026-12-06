@@ -13,7 +13,7 @@ import httpx
 import httpx2
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from pydantic import BaseModel
@@ -29,7 +29,7 @@ from llm.types import LLMError
 from .host import HttpControlHost
 from .loop import AgentService
 from .mcp_hub import MCPHub
-from .voice import Voice, build_voice
+from .voice import Voice, build_tts, build_voice, speakable
 
 log = logging.getLogger("agent.app")
 
@@ -120,8 +120,10 @@ class ChatMessage(BaseModel):
     text: str
 
 
-def create_app(svc: AgentService | None = None, follow: bool = True, voice: Voice | None | str = "auto") -> FastAPI:
-    """voice: "auto" = OpenAI speech if configured; None = off; or any Voice (tests pass a fake)."""
+def create_app(svc: AgentService | None = None, follow: bool = True, voice: Voice | None | str = "auto",
+               tts: Any = "auto") -> FastAPI:
+    """voice: "auto" = OpenAI speech if configured; None = off; or any Voice (tests pass a fake).
+    tts: "auto" = streaming Gemini TTS if GEMINI_API_KEY is set; None = off; or any object with async stream(text)."""
     s = get_settings()
     state: dict[str, Any] = {"svc": svc}
     if voice == "auto":
@@ -130,6 +132,12 @@ def create_app(svc: AgentService | None = None, follow: bool = True, voice: Voic
             voice = build_voice(s)
         except Exception as e:  # voice is optional; never block the agent
             log.warning("voice unavailable: %s", e)
+    if tts == "auto":
+        tts = None
+        try:
+            tts = build_tts(s)
+        except Exception as e:
+            log.warning("spoken replies unavailable: %s", e)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -203,7 +211,35 @@ def create_app(svc: AgentService | None = None, follow: bool = True, voice: Voic
 
     @app.get("/v1/voice")
     async def voice_status():
-        return {"enabled": voice is not None, "language": "ka"}
+        return {"enabled": voice is not None, "language": "ka", "tts": tts is not None,
+                "tts_model": getattr(tts, "model", None), "tts_voice": getattr(tts, "voice", None)}
+
+    @app.post("/v1/voice/speak/stream")
+    async def speak_stream(body: SpeakBody):
+        """One chunk of a reply -> raw PCM (16-bit mono, x-sample-rate), streamed as the TTS model produces it."""
+        if tts is None:
+            raise HTTPException(501, "spoken replies are off (no GEMINI_API_KEY or TTS_PROVIDER=off)")
+        text = speakable(body.text)
+        if not text:
+            raise HTTPException(400, "nothing to say")
+        chunks = tts.stream(text)
+        try:  # fail before the 200 if the provider refuses outright
+            first = await chunks.__anext__()
+        except StopAsyncIteration:
+            first = b""
+        except Exception as e:
+            raise HTTPException(502, getattr(e, "code", "tts_failed")) from e
+
+        async def gen():
+            if first:
+                yield first
+            try:
+                async for c in chunks:
+                    yield c
+            except Exception as e:  # cut mid-clip: the page simply ends this chunk
+                log.warning("tts stream ended early: %s", e)
+        return StreamingResponse(gen(), media_type="audio/pcm",
+                                 headers={"x-sample-rate": str(getattr(tts, "sample_rate", 24000)), "cache-control": "no-store"})
 
     @app.post("/v1/voice/transcribe")
     async def transcribe(request: Request):

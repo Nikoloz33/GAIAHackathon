@@ -24,7 +24,7 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from common.config import PRODUCT_NAME, get_settings
@@ -85,6 +85,22 @@ class Backend:
     async def registry(self) -> dict[str, str]:
         r = await self.http.get(f"{self.s.merchants_url}/registry")
         return {m["merchant_id"]: m.get("name_ka") or m.get("name") or m["merchant_id"] for m in r.json().get("merchants", [])}
+
+    async def chat_stream(self, session_id: str, text: str):
+        """The agent's turn as it happens (text deltas, tool steps, cards, done). KeyError if the session is unknown."""
+        async with self.http.stream("POST", f"{self.s.agent_url}/v1/chat/sessions/{session_id}/messages", json={"text": text}) as r:
+            if r.status_code == 404:
+                raise KeyError(session_id)
+            r.raise_for_status()
+            try:
+                async for line in r.aiter_lines():
+                    if line.startswith("data:"):
+                        try:
+                            yield json.loads(line[5:])
+                        except ValueError:
+                            pass
+            except httpx.HTTPError as e:
+                yield {"type": "error", "message": f"agent stream ended: {type(e).__name__}"}
 
     async def chat(self, session_id: str, text: str) -> list[dict]:
         events: list[dict] = []
@@ -262,7 +278,81 @@ def create_app(backend: Backend | None = None, store: DocStore | None = None) ->
             voice = (await be.http.get(f"{s.agent_url}/v1/voice")).json().get("enabled", False)
         except Exception:
             voice = False
-        return {"csrf": ses["csrf"], "voice": voice, "name": ses["name"]}
+        try:
+            tts = (await be.http.get(f"{s.agent_url}/v1/voice")).json().get("tts", False)
+        except Exception:
+            tts = False
+        return {"csrf": ses["csrf"], "voice": voice, "tts": tts, "name": ses["name"]}
+
+    @app.post("/shop/api/chat/stream")
+    async def shop_chat_stream(request: Request):
+        """Same turn as /shop/api/chat, streamed: `delta` / `break` while the agent writes (so the page can speak
+        each sentence as soon as it is complete), then one `result` with the reply, cards and proposal."""
+        ses = who(request, "user", write=True)
+        text = str((await request.json()).get("text") or "").strip()[:2000]
+        if not text:
+            raise HTTPException(400, {"message": "empty"})
+        sid = await agent_session(ses["member_id"])
+
+        async def gen():
+            events: list[dict] = []
+            stream = be.chat_stream(sid, text)
+            try:
+                first = await stream.__anext__()
+            except KeyError:  # agent was reset: start over on a fresh session
+                stream = be.chat_stream(await agent_session(ses["member_id"], fresh=True), text)
+                first = None
+            except StopAsyncIteration:
+                stream, first = None, None
+            except httpx.HTTPError:
+                stream, first = None, {"type": "error", "message": "agent unavailable"}
+
+            async def all_events():
+                if first is not None:
+                    yield first
+                if stream is not None:
+                    async for e in stream:
+                        yield e
+            try:
+                async for ev in all_events():
+                    events.append(ev)
+                    t = ev.get("type")
+                    if t == "text_delta" and ev.get("text"):
+                        yield sse({"type": "delta", "text": ev["text"]})
+                    elif t == "text_break":
+                        yield sse({"type": "break"})
+                    elif t == "tool_started":
+                        yield sse({"type": "working"})
+            except (KeyError, httpx.HTTPError) as e:
+                events.append({"type": "error", "message": type(e).__name__})
+            yield sse({"type": "result", **turn_result(events, await names())})
+
+        def sse(obj: dict) -> str:
+            return "data: " + json.dumps(obj, ensure_ascii=False) + "\n\n"
+        return StreamingResponse(gen(), media_type="text/event-stream", headers={"cache-control": "no-store", "x-accel-buffering": "no"})
+
+    @app.post("/shop/api/tts")
+    async def shop_tts(request: Request):
+        """One chunk of a reply -> streamed PCM from the agent's TTS (the browser never calls the provider)."""
+        who(request, "user", write=True)
+        text = str((await request.json()).get("text") or "").strip()[:1200]
+        if not text:
+            raise HTTPException(400, {"message": "empty"})
+        req = be.http.build_request("POST", f"{s.agent_url}/v1/voice/speak/stream", json={"text": text},
+                                    timeout=httpx.Timeout(60, connect=5))
+        r = await be.http.send(req, stream=True)
+        if r.status_code != 200:
+            await r.aclose()
+            raise HTTPException(502, {"message": "tts unavailable"})
+
+        async def gen():
+            try:
+                async for c in r.aiter_raw():
+                    yield c
+            finally:
+                await r.aclose()
+        return StreamingResponse(gen(), media_type="audio/pcm",
+                                 headers={"x-sample-rate": r.headers.get("x-sample-rate", "24000"), "cache-control": "no-store"})
 
     @app.post("/shop/api/chat")
     async def shop_chat(request: Request):
@@ -347,6 +437,32 @@ def create_app(backend: Backend | None = None, store: DocStore | None = None) ->
             text = f"ჩემს არჩევანს ვტოვებ: {first.get('title_ka')} ({r['merchant_id']}, product_id={first.get('product_id')}, {first.get('qty', 1)} ცალი). გაუგზავნე ხელახლა დასადასტურებლად."
         background(chat(ses["member_id"], text))
         return {"ok": True}
+
+    @app.post("/w/shopper/p/{rid}/option")
+    async def shopper_option(rid: str, request: Request):
+        """The spender picks one of the alternatives on a request that still waits for approval: the old request is
+        withdrawn (nothing was charged) and the agent buys the chosen item, which goes through the rules afresh."""
+        ses = who(request, "user", write=True)
+        b = await request.json()
+        r = await be.control("GET", f"/v1/requests/{rid}")
+        if r.get("member_id") != ses["member_id"] or r.get("state") != "PENDING_APPROVAL":
+            raise HTTPException(409, {"message": "ამ მოთხოვნის შეცვლა აღარ შეიძლება."})
+        if b.get("current_hash") and b["current_hash"] != r.get("authority_hash"):
+            raise HTTPException(409, {"message": "მოთხოვნა შეიცვალა. განაახლეთ გვერდი."})
+        alts = r.get("alternatives") or []
+        try:
+            alt = alts[int(b.get("alt_index"))]
+        except (TypeError, ValueError, IndexError):
+            raise HTTPException(400, {"message": "unknown alternative"})
+        items = (r.get("cart") or {}).get("items") or [{}]
+        qty = int(items[0].get("qty", 1)) if len(items) == 1 else 1
+        await be.control("POST", f"/v1/requests/{rid}/withdraw", ses["member_id"], {"reason": f"swapped for {alt['product_id']}"})
+        # the others (including the item first asked for) stay comparable for the approver
+        others = [items[0].get("product_id")] + [a["product_id"] for a in alts if a["product_id"] != alt["product_id"]]
+        text = (f"{V.CHOICE_PREFIX} {alt.get('title_ka') or alt['product_id']} ({r['merchant_id']}, product_id={alt['product_id']}), {qty} ცალი. "
+                f"წინა მოთხოვნა გავაუქმე, ამის ნაცვლად ეს ვიყიდოთ. კი, ვიყიდოთ."
+                + (f" შედარებული ალტერნატივები იმავე მაღაზიიდან: {', '.join(x for x in others if x)}." if others else ""))
+        return turn_result(await chat(ses["member_id"], text), await names())
 
     @app.post("/w/shopper/p/{rid}/{action}")
     async def shopper_other(rid: str, action: str, request: Request):

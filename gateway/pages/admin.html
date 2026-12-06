@@ -5,7 +5,7 @@
 <title>მანდატი · დადასტურება</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Noto+Sans+Georgian:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/app.css"><link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/app.css?v=4"><link rel="icon" href="/static/icon.svg">
 </head>
 <body>
 
@@ -16,7 +16,8 @@
 <div id="app" class="layout" hidden>
   <div class="scrim" id="scrim"></div>
   <aside class="side" id="side" aria-label="პარამეტრები">
-    <div class="logo" aria-hidden="true"></div>
+    <div class="side-top"><div class="logo" aria-hidden="true"></div>
+      <button class="iconbtn side-close" aria-label="მენიუს დახურვა" title="მენიუს დახურვა"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M15 10l-2 2 2 2"/></svg></button></div>
     <section class="sec"><div class="label">კატეგორიები</div><div id="cats"></div>
       <div class="add"><label class="sr" for="catAdd">კატეგორიის დამატება</label><select id="catAdd"></select>
         <button id="catAddBtn" aria-label="დამატება"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div></section>
@@ -33,13 +34,15 @@
     <div class="profile"><div class="av">A</div><b>Admin</b><form method="post" action="/logout/admin" style="margin:0"><button class="iconbtn switch" type="submit" aria-label="ანგარიშის შეცვლა" title="ანგარიშის შეცვლა"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 3l4 4-4 4M20 7H8M8 21l-4-4 4-4M4 17h12"/></svg></button></form></div>
   </aside>
   <main class="main">
-    <header class="hdr"><button class="iconbtn menu-btn" id="menuBtn" aria-label="მენიუ"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <header class="hdr"><button class="iconbtn menu-btn" id="menuBtn" aria-label="მენიუს გახსნა" title="მენიუს გახსნა"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M13 10l2 2-2 2"/></svg></button>
       <h1>მოთხოვნები</h1></header>
     <div class="scroll"><div class="col reqs" id="reqs" aria-live="polite"></div></div>
   </main>
 </div>
 <div class="toast" id="toast" role="status" hidden></div>
+<div class="notifs" id="notifs" role="status" aria-live="polite"></div>
 
+<script src="/static/side.js?v=1"></script>
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -86,7 +89,7 @@ function renderWelcome(){const c=$('wcard');const st=W.step;let h='';
     <div class="chip-row">${[['careful','მცირე ბიუჯეტი'],['everyday','ყოველდღიური'],['flexible','მეტი თავისუფლება']].map(([k,l])=>`<button class="chipbtn" data-preset="${k}">${l}</button>`).join('')}</div>
     <div class="sec">${limitRows(W.limits,'w')}</div>
     <details class="other-options"><summary>კატეგორიების ცალკე ლიმიტები</summary><p class="offer-note">ერთ შეკვეთაზე, მიტანის ჩათვლით. ცარიელი ველი საერთო ლიმიტს იყენებს.</p>${categoryRows(S.categories.filter(c=>W.cats.has(c.key)),W.category_limits,W.limits.order,'w')}</details>
-    <p class="offer-note">შეკვეთისა და თვის ლიმიტის გადაჭარბება შესყიდვას ბლოკავს. ავტომატური ლიმიტის ზემოთ მოთხოვნა თქვენს დადასტურებას დაელოდება; მის ქვემოთ იყიდება, მაგრამ გაუქმება შეგიძლიათ. მუდმივი სიის ნივთები იყიდება დადასტურების გარეშე. რეცეპტური წამალი ყოველთვის იბლოკება. 0 ₾ ავტომატურ შეძენას გამორთავს.</p>
+    <p class="offer-note">ავტომატურ ლიმიტამდე შესყიდვა მაშინვე ხდება და შეტყობინებას მიიღებთ (გაუქმება შეგიძლიათ). ყველაფერი მის ზემოთ, ასევე ერთი შეკვეთის ან თვის ლიმიტის გადაჭარბება, არ იბლოკება — თქვენს დადასტურებას დაელოდება. მუდმივი სიის ნივთები იყიდება დადასტურების გარეშე. რეცეპტური წამალი ყოველთვის იბლოკება. 0 ₾ ავტომატურ შეძენას გამორთავს.</p>
     <div class="err" id="err">${esc(W.err)}</div>
     <div class="wnav"><button class="btn soft" data-go="4">უკან</button><button class="btn primary" id="finish">დასრულება</button></div>`;
   c.innerHTML=h;const f=c.querySelector('input,button.primary');if(f&&st!==0)f.focus()}
@@ -166,9 +169,9 @@ function reqCard(r){const u=UI[r.id]||(UI[r.id]={sel:null,alts:false,trace:false
   const st=STATUS[r.status];
   let h=`<article class="req${pending?'':' compact'}${u.fresh?' new':''}" data-id="${r.id}">
    <div class="top"><span class="dot" style="background:${pending?'var(--accent)':st&&st[0]==='ok'?'var(--accent-2)':st&&st[0]==='bad'?'var(--bad)':'var(--accent)'}"></span>
-    <span class="q">User${r.words?' · „'+esc(r.words)+'“':''}</span><span>${r.decision==='AUTO'?'ავტომატური · ':''}${hm(r.created_at)}</span></div>
+    <span class="q">${esc(r.spender||'User')}${r.words?' · „'+esc(r.words)+'“':''}</span><span>${r.decision==='AUTO'?'ავტომატური · ':''}${hm(r.created_at)}</span></div>
    <div class="prod"><img src="${esc(main.img)}" alt=""><div class="t"><b>${esc(main.name)}</b><span>${esc(main.shop)} · მიტანა ${esc(day(main.when))}</span>
-    ${pending?`<small>${u.sel!==null?'თქვენ შეცვალეთ · User-ს ეკითხება თანხმობა':'ლიმიტში ჯდება'}${r.risk?' · მაღაზიის ტექსტში საეჭვო ინსტრუქციაა':''}</small>`:''}</div><div class="price">${fmt(main.price)} ₾</div></div>`;
+    ${pending?`<small>${u.sel!==null?`თქვენ შეცვალეთ · ${esc(r.spender||'User')}-ს ეკითხება თანხმობა`:esc((r.reasons||[]).join(' · ')||'საჭიროა თქვენი დადასტურება')}${r.risk?' · მაღაზიის ტექსტში საეჭვო ინსტრუქციაა':''}</small>`:''}</div><div class="price">${fmt(main.price)} ₾</div></div>`;
   if(pending){h+=`<div class="acts"><button class="btn primary" data-act="approve">დადასტურება · ${fmt(main.price)} ₾</button><button class="btn" data-act="decline">უარყოფა</button></div>`;
     if(list.length)h+=`<button class="bar" data-act="alts" aria-expanded="${u.alts}"><span>სხვა ვარიანტები (${list.length})</span>${ICON.chev}</button>`+
       (u.alts?`<div class="alts">${list.map(p=>tile(p,`<button class="pick" data-pick="${p.key}">არჩევა</button>`)).join('')}</div>`:'');}
@@ -197,16 +200,39 @@ $('reqs').addEventListener('click',async e=>{const b=e.target.closest('button');
         if(j.checkout_url){location.href=j.checkout_url;return}}
       lastJson='';await load()}catch(x){toast(x.message);lastJson='';load()}}});
 
+// ================================================================ notifications
+// A request the admin has not seen yet pops up top right: an automatic purchase ("ordered"), one that needs their
+// approval, or a block. Seen ids are remembered per organisation, so a reload shows only what happened meanwhile.
+let SEEN=null;
+function notifyNew(reqs){const key='mandati.seen.'+S.org.id;
+  if(!SEEN){try{SEEN=JSON.parse(localStorage.getItem(key)||'null')}catch(_){SEEN=null}
+    if(!SEEN){SEEN={};for(const r of reqs)SEEN[r.id]=r.status;localStorage.setItem(key,JSON.stringify(SEEN));return}}
+  for(const r of [...reqs].reverse()){const prev=SEEN[r.id];SEEN[r.id]=r.status;
+    if(prev===undefined)notify(r,false);else if(prev!==r.status&&r.status==='DECLINED')notify(r,true)}
+  const ids=new Set(reqs.map(r=>r.id));for(const id in SEEN)if(!ids.has(id))delete SEEN[id];
+  localStorage.setItem(key,JSON.stringify(SEEN))}
+function notify(r,changed){const who=r.spender||'User', what=`${r.main.name} · ${fmt(r.main.price)} ₾`;let cls='ok',title,note='';
+  if(changed){cls='bad';title='ბანკმა გადახდა უარყო';note='თანხა არ ჩამოჭრილა'}
+  else if(r.status==='AWAITING_PAYER_APPROVAL'){cls='ask';title=`${who}: საჭიროა თქვენი დადასტურება`;note=r.alternatives.length?'შეგიძლიათ სხვა ვარიანტიც აირჩიოთ':''}
+  else if(r.status==='WAITING_OTHERS'){cls='ask';title=`${who}: ახალი მოთხოვნა`;note='სხვა დამმტკიცებელს ელოდება'}
+  else if(r.status==='DENIED'){cls='bad';title=`${who}: შესყიდვა დაიბლოკა`;note=(r.reasons||[])[0]||''}
+  else if(r.status==='QUEUED'){cls='ask';title=`${who}: შეკვეთა დილით დამუშავდება`}
+  else{title=`${who}: შეკვეთა გაფორმდა`;note=r.can_veto?'ავტომატურად · გაუქმება შეგიძლიათ':'ავტომატურად, ლიმიტის ფარგლებში'}
+  const n=document.createElement('button');n.type='button';n.className='notif '+cls;
+  n.innerHTML=`<img src="${esc(r.main.img)}" alt=""><span class="t"><b>${esc(title)}</b><span>${esc(what)}</span>${note?`<small>${esc(note)}</small>`:''}</span>`;
+  n.addEventListener('click',()=>{n.remove();const c=document.querySelector(`.req[data-id="${r.id}"]`);if(c){c.scrollIntoView({behavior:'smooth',block:'center'});c.classList.remove('flash');void c.offsetWidth;c.classList.add('flash')}});
+  $('notifs').prepend(n);while($('notifs').children.length>4)$('notifs').lastElementChild.remove();
+  setTimeout(()=>n.remove(),cls==='ask'?15000:9000)}
+
 async function load(){let r;try{r=await fetch('/admin/api/state',{cache:'no-store'})}catch(_){return}
   if(document.activeElement?.matches('#side input')||saveTimer)return;
   if(r.status===401){location.href='/enter/admin';return}
   if(!r.ok)return;
   const txt=await r.text();if(txt===lastJson)return;lastJson=txt;S=JSON.parse(txt);
   CSRF=S.csrf;if(!S.onboarded){$('app').hidden=true;if($('welcome').hidden){$('welcome').hidden=false;renderWelcome()}return}
-  $('welcome').hidden=true;$('app').hidden=false;CSRF=S.csrf;renderSide();renderReqs();
+  $('welcome').hidden=true;$('app').hidden=false;CSRF=S.csrf;renderSide();renderReqs();notifyNew(S.requests);
   if(payWait){const p=S.requests.find(x=>x.id===payWait);if(p&&p.checkout_url){payWait=null;location.href=p.checkout_url}else if(p&&!['PAYMENT_PENDING','BANK_AUTH'].includes(p.status))payWait=null}}
-$('menuBtn').addEventListener('click',()=>{$('side').classList.add('open');$('scrim').classList.add('open')});
-$('scrim').addEventListener('click',()=>{$('side').classList.remove('open');$('scrim').classList.remove('open')});
+// sidebar open/close: /static/side.js
 if(new URLSearchParams(location.search).get('card'))toast('ბარათი დამატებულია');
 load();setInterval(load,2000);
 </script>

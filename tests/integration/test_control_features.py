@@ -178,3 +178,32 @@ async def test_suggestion_must_be_an_allowed_item_from_the_same_shop(st):
     with pytest.raises(ControlError):
         st.control.suggest(v["request_id"], "m_fam_mom", "zm-kettle-01")  # requester can't
     assert st.control.request_detail(v["request_id"])["state"] == "PENDING_APPROVAL"
+
+
+# ---------- limits ask the approver instead of blocking; spender can withdraw to swap ----------
+async def test_spender_withdraws_pending_request_and_budget_is_released(st):
+    _, v = await buy(st, "m_fam_mom", "zoommer", [{"product_id": "zm-kettle-02", "qty": 1}], alternatives=["zm-kettle-01"])
+    assert v["state"] == "PENDING_APPROVAL"
+    reserved = st.control.allowance(st.session("m_fam_mom"))["budget"]["pending_tetri"]
+    assert reserved > 0
+    with pytest.raises(ControlError):  # nobody else can withdraw it
+        st.control.withdraw(v["request_id"], "m_fam_owner")
+    w = st.control.withdraw(v["request_id"], "m_fam_mom", "swap")
+    assert w["state"] == "WITHDRAWN"
+    assert st.control.allowance(st.session("m_fam_mom"))["budget"]["pending_tetri"] == 0
+    with pytest.raises(ControlError):  # and the approver can no longer approve it
+        st.control.vote(v["request_id"], "m_fam_owner", "approve")
+
+
+async def test_small_order_over_the_monthly_budget_goes_to_approval(st):
+    st.control.update_settings("org_family", "m_fam_owner", "pol_family_household",
+                               {"budget": {"amount": 500, "period": "month"}, "on_limit_exceeded": "ESCALATE"})
+    _, v = await buy(st, "m_fam_mom", "dressup", [{"product_id": "du-socks-01", "qty": 1}])  # under the 40 GEL auto limit
+    assert v["state"] == "PENDING_APPROVAL" and "BUDGET_EXCEEDED" in v["reason_codes"]
+    assert "არ იბლოკება" in st.control.allowance(st.session("m_fam_mom"))["rules_ka"]
+
+
+async def test_order_over_the_per_order_limit_goes_to_approval(st):
+    st.control.update_settings("org_family", "m_fam_owner", "pol_family_household", {"per_item_max": 1000, "on_limit_exceeded": "ESCALATE"})
+    _, v = await buy(st, "m_fam_mom", "zoommer", [{"product_id": "zm-kettle-01", "qty": 1}])
+    assert v["state"] == "PENDING_APPROVAL" and "PER_ITEM_MAX" in v["reason_codes"]

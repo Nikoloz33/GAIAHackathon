@@ -194,9 +194,13 @@ class AgentService:
 
     async def resume(self, ev: dict[str, Any]) -> None:
         """Inject a system event into the conversation and let the model decide what to do (e.g. finish checkout)."""
+        # The event comes from Control's own bus, and the merchant verifies the mandate's signature and cart hash before
+        # charging, so the model gets the mandate id here. Without it, models tended to pass the request id instead.
         view = dict(ev.get("view") or {})
-        view.pop("payment_mandate_id", None)  # the model fetches it via get_payment_status
         label = "APPROVED" if ev.get("state") == "AUTHORIZED" else ev.get("state")
         text = f"payment request {ev['request_id']} is now {label}: {json.dumps(view, ensure_ascii=False)}"
+        if label == "APPROVED" and view.get("payment_mandate_id"):
+            text += (f"\nNext: call {view.get('merchant_id')}__complete_checkout with cart_id={view.get('cart_id')} and "
+                     f"payment_mandate_id={view['payment_mandate_id']} (not the request id), then tell the spender.")
         async for _ in self.run_turn(ev["session_id"], text, system_event=True):
             pass

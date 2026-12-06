@@ -16,7 +16,7 @@ USER_STATUS = {  # Control state -> Pavle proposal status (the page already know
     "PROPOSED": "PAYMENT_PENDING", "QUEUED": "QUEUED", "PENDING_APPROVAL": "AWAITING_PAYER_APPROVAL",
     "AUTHORIZED": "PAYMENT_PENDING", "EXECUTING": "PAYMENT_PENDING", "HELD": "PAYMENT_PENDING",
     "AWAITING_PAYER": "BANK_AUTH", "CAPTURED": "PAID", "FAILED": "DECLINED", "REJECTED": "DECLINED_BY_PAYER",
-    "DENIED": "DENIED", "EXPIRED": "EXPIRED", "VOIDED": "CANCELED", "PARTIALLY_REFUNDED": "REFUNDED", "REFUNDED": "REFUNDED",
+    "DENIED": "DENIED", "EXPIRED": "EXPIRED", "VOIDED": "CANCELED", "WITHDRAWN": "CANCELED", "PARTIALLY_REFUNDED": "REFUNDED", "REFUNDED": "REFUNDED",
 }
 STATUS_KA = {
     "AWAITING_PAYER_APPROVAL": "ელოდება დადასტურებას", "AWAITING_SHOPPER_ACCEPTANCE": "გელოდებათ თქვენ",
@@ -88,6 +88,19 @@ def _quote(merchant_id: str, items: list[dict], total: int, products: dict[str, 
     return {"lines": lines, "total": int(total), "delivery_date": delivery_date(days), "merchant_id": merchant_id}
 
 
+def how_decided(r: dict[str, Any]) -> str | None:
+    """Why a purchase went ahead, for the spender's wording. Control's `decision` follows the payment state once paying
+    starts, so read it from the request itself: a veto window = bought automatically within the limit; votes = approved;
+    the standing list = AUTO with no window."""
+    if r.get("capture_mode") == "deferred":
+        return "AUTO_WITH_VETO"
+    if any(v.get("vote") == "approve" for v in r.get("votes") or []):
+        return "APPROVED"
+    if "STANDING_ITEM" in (r.get("reason_codes") or []):
+        return "AUTO"
+    return r.get("decision")
+
+
 def user_proposal(r: dict[str, Any], products: dict[str, dict], handled: set[str]) -> dict[str, Any]:
     """Control request detail -> Pavle proposal view for the User page."""
     cart = r.get("cart") or {}
@@ -99,9 +112,17 @@ def user_proposal(r: dict[str, Any], products: dict[str, dict], handled: set[str
         status = "AWAITING_SHOPPER_ACCEPTANCE"
         quote = _quote(r["merchant_id"], [{"product_id": sug["product_id"], "title_ka": sug["title_ka"], "qty": sug["qty"]}],
                        int(sug["price_tetri"]) * int(sug["qty"]) + int(cart.get("shipping_tetri", 0)), products)
+    alts = []
+    if r["state"] == "PENDING_APPROVAL":  # while it waits for approval the spender may swap it for one the agent compared
+        items = cart.get("items") or [{}]
+        qty = int(items[0].get("qty", 1)) if len(items) == 1 else 1
+        alts = [{"index": i, "eligible": True, "authority_hash": r.get("authority_hash") or "",
+                 "quote": _quote(r["merchant_id"], [{"product_id": a["product_id"], "title_ka": a.get("title_ka"), "qty": qty}],
+                                 int(a.get("price_tetri") or 0) * qty + int(cart.get("shipping_tetri", 0)), products)}
+                for i, a in enumerate(r.get("alternatives") or []) if a.get("product_id")]
     return {"proposal_id": r["request_id"], "status": status, "status_ka": STATUS_KA.get(status, status),
-            "decision": "AUTO" if r.get("decision") == "AUTO" else r.get("decision"), "reasons_ka": r.get("reasons_ka") or [],
-            "quote": quote, "primary_quote": primary, "alternatives": [], "authority_hash": r.get("authority_hash") or "",
+            "decision": how_decided(r), "reasons_ka": r.get("reasons_ka") or [],
+            "quote": quote, "primary_quote": primary, "alternatives": alts, "authority_hash": r.get("authority_hash") or "",
             "created_at": epoch(r.get("created_at")), "suggestion": sug if status == "AWAITING_SHOPPER_ACCEPTANCE" else None}
 
 
@@ -122,7 +143,9 @@ def checks(reasons: list[dict[str, Any]], decision: str | None) -> list[dict[str
     out = []
     for n, label, codes in CHECKS:
         hit = [by_code[c] for c in codes if c in by_code]
-        result = "fail" if any(h["kind"] in ("hard", "limit") for h in hit) else ("flag" if hit else "pass")
+        # a limit that was exceeded only fails the check when it blocked the purchase; otherwise it is why approval is asked
+        blocking = ("hard", "limit") if decision in ("DENIED", "DENY") else ("hard",)
+        result = "fail" if any(h["kind"] in blocking for h in hit) else ("flag" if hit else "pass")
         out.append({"n": n, "label": label + (": " + "; ".join(h["text_ka"] for h in hit) if hit else ""), "result": result})
     std = by_code.get("STANDING_ITEM")
     if decision in ("AUTO", "APPROVED") or std:
@@ -191,7 +214,7 @@ def limits_from_policy(doc: dict[str, Any]) -> tuple[dict[str, int], dict[str, i
     rules = doc.get("approval_rules") or []
     month = int(doc["budget"]["amount"]) // 100
     order = int(doc.get("per_item_max") or doc["budget"]["amount"]) // 100
-    cats = {m.group(1): int(m.group(2)) // 100 for r in rules if r.get("then") == "DENY" and (m := CAT_LIMIT.match(r.get("if", "").strip()))}
+    cats = {m.group(1): int(m.group(2)) // 100 for r in rules if r.get("then") in ("APPROVE", "DENY") and (m := CAT_LIMIT.match(r.get("if", "").strip()))}
     return {"month": month, "order": order, "auto": auto_threshold(rules) // 100}, cats
 
 
@@ -211,7 +234,7 @@ def settings_changes(doc: dict[str, Any], *, categories: list[str], shops: list[
         raise SettingsError("ლიმიტები არათანმიმდევრულია: ავტომატური ≤ ერთი შეკვეთა ≤ თვის ბიუჯეტი")
     if not categories or not shops:
         raise SettingsError("აირჩიეთ მინიმუმ ერთი კატეგორია და ერთი მაღაზია")
-    rules = [r for r in doc.get("approval_rules") or [] if not (r.get("then") == "DENY" and CAT_LIMIT.match(r.get("if", "").strip()))]
+    rules = [r for r in doc.get("approval_rules") or [] if not (r.get("then") in ("APPROVE", "DENY") and CAT_LIMIT.match(r.get("if", "").strip()))]
     old, new = auto_threshold(rules), auto * 100
     if old != new:
         later = [int(m.group(1)) for r in rules if (m := AUTO_RULE.match(r.get("if", "").strip())) and r.get("then") not in ("AUTO", "AUTO_WITH_VETO")]
@@ -228,7 +251,11 @@ def settings_changes(doc: dict[str, Any], *, categories: list[str], shops: list[
         rules = swapped
         if old == 0 and new and not any(AUTO_RULE.match(r.get("if", "").strip()) and r.get("then") in ("AUTO", "AUTO_WITH_VETO") for r in rules):
             rules = [{"if": f"total <= {new}", "then": "AUTO_WITH_VETO", "veto_window_minutes": 120}] + rules
-    rules = [{"if": f"category in [{k}] and total > {v * 100}", "then": "DENY"} for k, v in sorted(cat_lim.items()) if k in categories] + rules
+    # Limits never block on their own: a category limit, the per-order limit and the monthly budget send the purchase to
+    # the approver (on_limit_exceeded=ESCALATE). Only categories, prescriptions, shops and scam signals are hard blocks.
+    rules = [{"if": f"category in [{k}] and total > {v * 100}", "then": "APPROVE", "approvers": ["role:approver"], "quorum": 1,
+              "timeout_minutes": 120} for k, v in sorted(cat_lim.items()) if k in categories] + rules
     deny = [c for c in (doc.get("categories") or {}).get("deny", []) if c not in categories]
-    return {"budget": {"amount": month * 100}, "per_item_max": order * 100, "categories": {"allow": list(categories), "deny": deny},
+    return {"budget": {"amount": month * 100}, "per_item_max": order * 100, "on_limit_exceeded": "ESCALATE",
+            "categories": {"allow": list(categories), "deny": deny},
             "merchants": {"allow": list(shops)}, "approval_rules": rules}

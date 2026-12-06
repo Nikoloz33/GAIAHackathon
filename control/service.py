@@ -330,6 +330,8 @@ class ControlService:
                          + (f"მუდმივი სია (ავტომატურად): {', '.join(s.label or s.product_id for s in p.standing_items)}. " if p.standing_items else "")
                          + f"ბიუჯეტი: {fmt_gel(p.budget.amount)} / {p.budget.period}, დარჩენილი {fmt_gel(max(remaining, 0))}. "
                          + (f"ერთი ნივთი მაქს. {fmt_gel(p.per_item_max)}. " if p.per_item_max else "")
+                         + ("ლიმიტის ან ბიუჯეტის გადაჭარბებისას შესყიდვა არ იბლოკება — იგზავნება დასადასტურებლად (propose_payment მაინც გამოიძახე). "
+                            if p.on_limit_exceeded == "ESCALATE" else "ლიმიტის ან ბიუჯეტის გადაჭარბებისას შესყიდვა იბლოკება. ")
                          + "მაღაზიები: " + ", ".join(merchants) + ". "
                          + "დაშვებული კატეგორიები: " + (", ".join(p.categories.allow) or "ყველა") + ". "
                          + "წესები: " + "; ".join(rules)),
@@ -707,6 +709,19 @@ class ControlService:
             self.audit.append(f"member:{member_id}", "approval.suggest", {"product_id": product_id, "qty": q, "comment": comment},
                               org_id=req["org_id"], request_id=request_id)
             self._transition(req, "REJECTED", f"member:{member_id}")
+        return self.view(req)
+
+    def withdraw(self, request_id: str, member_id: str, reason: str | None = None) -> dict[str, Any]:
+        """The spender withdraws their own request while it still waits for approval (e.g. to pick one of the
+        alternatives instead). Nothing was charged; the budget reservation is released."""
+        with self.store.lock:
+            req = self._req(request_id)
+            if member_id != req["member_id"]:
+                raise ControlError("only the spender who asked can withdraw this request", 403)
+            if req["state"] != "PENDING_APPROVAL":
+                raise ControlError(f"request is {req['state']}, not pending approval", 409)
+            self.audit.append(f"member:{member_id}", "request.withdrawn", {"reason": reason}, org_id=req["org_id"], request_id=request_id)
+            self._transition(req, "WITHDRAWN", f"member:{member_id}")
         return self.view(req)
 
     async def veto(self, request_id: str, member_id: str, comment: str | None = None) -> dict[str, Any]:

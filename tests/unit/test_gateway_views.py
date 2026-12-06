@@ -100,7 +100,9 @@ def test_settings_changes_swaps_auto_threshold_and_adds_category_limits():
     ch = v.settings_changes(DOC, categories=["kitchen_appliances", "medicines"], shops=["zoommer"],
                             limits={"month": 200, "order": 100, "auto": 30}, category_limits={"medicines": 20})
     conds = [r["if"] for r in ch["approval_rules"]]
-    assert conds[0] == "category in [medicines] and total > 2000" and ch["approval_rules"][0]["then"] == "DENY"
+    # a category limit asks the approver instead of blocking, like every other limit
+    assert conds[0] == "category in [medicines] and total > 2000" and ch["approval_rules"][0]["then"] == "APPROVE"
+    assert ch["approval_rules"][0]["approvers"] == ["role:approver"] and ch["on_limit_exceeded"] == "ESCALATE"
     assert "total <= 3000" in conds and "total > 3000" in conds and "total <= 4000" not in conds
     assert ch["budget"] == {"amount": 20000} and ch["per_item_max"] == 10000
     Policy.model_validate({**DOC, **ch, "budget": {**DOC["budget"], **ch["budget"]}, "policy_id": "p", "org_id": "o",
@@ -143,3 +145,27 @@ def test_settings_changes_enables_auto_when_policy_had_none():
     doc = {**DOC, "approval_rules": [{"if": "always", "then": "APPROVE", "approvers": ["role:approver"]}]}
     ch = v.settings_changes(doc, categories=["x"], shops=["zoommer"], limits={"month": 300, "order": 100, "auto": 20}, category_limits={})
     assert ch["approval_rules"][0] == {"if": "total <= 2000", "then": "AUTO_WITH_VETO", "veto_window_minutes": 120}
+
+
+def test_exceeded_limit_is_a_flag_when_it_only_asks_for_approval():
+    over = [{"code": "BUDGET_EXCEEDED", "kind": "limit", "text_ka": "ბიუჯეტი"}]
+    assert {c["n"]: c["result"] for c in v.checks(over, "PENDING_APPROVAL")}[4] == "flag"
+    assert {c["n"]: c["result"] for c in v.checks(over, "DENIED")}[4] == "fail"
+
+
+def test_user_proposal_offers_alternatives_only_while_pending():
+    r = {"request_id": "r1", "merchant_id": "extra", "state": "PENDING_APPROVAL", "amount_tetri": 6400, "authority_hash": "h",
+         "cart": {"items": [{"product_id": "p1", "title_ka": "ჩაიდანი", "qty": 1}], "shipping_tetri": 500},
+         "alternatives": [{"product_id": "p2", "title_ka": "სხვა ჩაიდანი", "price_tetri": 3000}]}
+    out = v.user_proposal(r, {}, set())
+    assert out["status"] == "AWAITING_PAYER_APPROVAL"
+    assert out["alternatives"][0]["index"] == 0 and out["alternatives"][0]["quote"]["total"] == 3500
+    assert v.user_proposal({**r, "state": "CAPTURED"}, {}, set())["alternatives"] == []
+    assert v.user_proposal({**r, "state": "WITHDRAWN"}, {}, set())["status"] == "CANCELED"
+
+
+def test_how_a_purchase_was_decided_survives_the_payment_state():
+    base = {"decision": "HELD", "reason_codes": []}
+    assert v.how_decided({**base, "capture_mode": "deferred"}) == "AUTO_WITH_VETO"
+    assert v.how_decided({**base, "capture_mode": "immediate", "votes": [{"vote": "approve"}]}) == "APPROVED"
+    assert v.how_decided({**base, "capture_mode": "immediate", "reason_codes": ["STANDING_ITEM"]}) == "AUTO"

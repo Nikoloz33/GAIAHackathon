@@ -215,6 +215,13 @@ def create_app(svc: ControlService | None = None, tick_every: float = 1.0) -> Fa
             raise HTTPException(400, "product_id required")
         return svc.suggest(request_id, m["member_id"], b["product_id"], b.get("qty"), b.get("comment"))
 
+    @app.post("/v1/requests/{request_id}/withdraw")
+    async def withdraw(request_id: str, req: Request):
+        """The spender withdraws their own pending request (to swap it for an alternative)."""
+        m = await demo_member(req)
+        b = await _json(req)
+        return svc.withdraw(request_id, m["member_id"], b.get("reason"))
+
     # ---------- sponsor settings (each edit = new signed policy version) + pause all ----------
     @app.get("/v1/orgs/{org_id}/settings")
     async def get_settings_(org_id: str):
