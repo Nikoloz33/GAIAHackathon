@@ -2,10 +2,18 @@
 
 **Delegated spending for AI shopping agents on Georgian payment rails.**
 
-One party funds purchases and sets the rules (the *sponsor*). Other people just say what they need, in
-Georgian, to an AI agent (the *spenders*). The agent searches Georgian shops, compares, explains its
-choice and buys. Purchases inside the rules go through on their own. Unusual ones reach the right
-*approver* at the right moment, and scam attempts fail because the system gives them nothing to work with.
+Lamara asks for a kettle in Georgian. Her son Giorgi funds the purchases and sets a ₾40 automatic spending limit.
+The agent finds a kettle for ₾69. With delivery the total is ₾74, so Giorgi gets to review the exact cart before payment.
+Firewall shows how the system reached that decision and what happened after approval.
+
+## Watch the demo
+
+The silent previews show the running app with English captions. Select one to open the 720p video. The recorded purchase uses the mock payment rail.
+
+| User · 16 seconds | Admin · 19 seconds | Firewall · 20 seconds |
+| --- | --- | --- |
+| [![Watch the shopper find a kettle and send a purchase request](docs/demos/user.gif)](docs/demos/user.mp4) | [![Watch the sponsor set limits and approve the kettle](docs/demos/admin.gif)](docs/demos/admin.mp4) | [![Watch the firewall evaluate a scam warning and verify the audit chain](docs/demos/firewall.gif)](docs/demos/firewall.mp4) |
+| Ask in Georgian, compare offers, and send the selected cart for approval. [Watch User](docs/demos/user.mp4) | Choose permitted shops, review alternatives, and approve the ₾74 total. [Watch Admin](docs/demos/admin.mp4) | See a prize-fee warning trigger approval, an unexpected checkout field get blocked, and the audit chain verified. [Watch Firewall](docs/demos/firewall.mp4) |
 
 Built for the National AI Hackathon 2026 (GAIA × TBC), directions 01–05: mandates and human control, agent
 security, an agent-ready Georgian merchant, a Georgian shopping agent, and refunds.
@@ -61,7 +69,8 @@ TBC, while the global agent-payment protocols are built around Stripe, Visa and 
 
 The UI (ported from the Ojakhi build) is served by the gateway on one origin: `/app` for the spender (chat,
 voice, product photos), `/admin` for owners and approvers (requests, approve or suggest an alternative, editable
-rules, standing list, pause, card), `/console` for the hash-chained audit log, and `/lab` for the demo control
+rules, standing list, pause, card), `/security` for Firewall's coverage, timeline, Lab and Audit views,
+`/console` for the hash-chained audit log, and `/lab` for the demo control
 panel (one-click sign-in, scene notes, attack cards against the real services, rail and fault switches).
 
 ## Setup and run
