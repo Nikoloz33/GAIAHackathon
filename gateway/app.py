@@ -19,6 +19,7 @@ import hmac
 import json
 import logging
 import secrets
+import time
 from pathlib import Path
 from typing import Any
 
@@ -32,11 +33,12 @@ from common.db import DocStore
 from common.service_auth import json_body, sign_headers
 
 from . import views as V
+from .firewall import events_for_observer
 
 log = logging.getLogger("gateway")
 HERE = Path(__file__).parent
 PAGES = HERE / "pages"
-COOKIE = {"user": "mandati_user", "admin": "mandati_admin"}
+COOKIE = {"user": "mandati_user", "admin": "mandati_admin", "observer": "mandati_observer"}
 HOP = {"connection", "keep-alive", "transfer-encoding", "te", "upgrade", "proxy-authorization", "proxy-authenticate", "trailer",
        "host", "content-length", "content-encoding"}
 
@@ -132,18 +134,21 @@ def create_app(backend: Backend | None = None, store: DocStore | None = None) ->
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
     # ---------------------------------------------------------------- identity (demo sign-in, signed cookie)
-    def sign(data: dict) -> str:
+    def sign(data: dict, *, observer: bool = False) -> str:
         raw = base64.urlsafe_b64encode(json.dumps(data, separators=(",", ":")).encode()).decode()
-        return raw + "." + hmac.new(key, raw.encode(), hashlib.sha256).hexdigest()
+        message = ("observer|" if observer else "") + raw
+        return raw + "." + hmac.new(key, message.encode(), hashlib.sha256).hexdigest()
 
-    def unsign(tok: str | None) -> dict | None:
+    def unsign(tok: str | None, *, observer: bool = False) -> dict | None:
         if not tok or "." not in tok:
             return None
         raw, sig = tok.rsplit(".", 1)
-        if not hmac.compare_digest(sig, hmac.new(key, raw.encode(), hashlib.sha256).hexdigest()):
+        message = ("observer|" if observer else "") + raw
+        if not hmac.compare_digest(sig, hmac.new(key, message.encode(), hashlib.sha256).hexdigest()):
             return None
         try:
-            return json.loads(base64.urlsafe_b64decode(raw.encode()))
+            session = json.loads(base64.urlsafe_b64decode(raw.encode()))
+            return None if observer and session.get("expires", 0) <= time.time() else session
         except ValueError:
             return None
 
@@ -169,12 +174,14 @@ def create_app(backend: Backend | None = None, store: DocStore | None = None) ->
             raise HTTPException(404, "unknown")
         if not s.demo_mode:
             return HTMLResponse("<p>Sign-in requires TBC ID (not part of the demo).</p>", status_code=403)
-        want = {"user": {"spender"}, "admin": {"owner", "approver"}}[role]
+        want = {"spender"} if role == "user" else {"owner", "approver"}
         rows = "".join(
             f"""<form method="post" action="/enter/{role}" style="margin:0"><input type="hidden" name="member_id" value="{m['member_id']}">
             <button class="choice" type="submit"><span class="t"><b>{_esc(m['display_name'])}</b><small>{_esc(m['org_name'])} · {', '.join(m['roles'])}</small></span></button></form>"""
             for m in await members() if want & set(m["roles"]))
         title = "ვინ ყიდულობს?" if role == "user" else "ვინ ადასტურებს?"
+        if role == "observer":
+            return HTMLResponse(_page("უსაფრთხოება", f'<main class="welcome"><div class="wcard"><img src="/static/icon.svg" width="48" alt=""><h1>უსაფრთხოება</h1><p>აირჩიეთ ანგარიში გადახდების შესამოწმებლად.</p>{rows}</div></main>'))
         return HTMLResponse(_page(title, f"""<main class="welcome"><div class="wcard"><div class="logo" style="width:56px;height:56px"></div>
             <h1>{title}</h1><p class="sub">სადემონსტრაციო შესვლა (TBC ID-ის იმიტაცია, MOCK).</p><div class="sec">{rows}</div>
             <div class="wnav"><a class="btn soft" href="/" style="text-decoration:none">უკან</a></div></div></main>"""))
@@ -186,9 +193,14 @@ def create_app(backend: Backend | None = None, store: DocStore | None = None) ->
         form = await request.form()
         mid = str(form.get("member_id") or "")
         m = next((x for x in await members() if x["member_id"] == mid), None)
-        want = {"user": {"spender"}, "admin": {"owner", "approver"}}[role]
+        want = {"spender"} if role == "user" else {"owner", "approver"}
         if not m or not want & set(m["roles"]):
             raise HTTPException(403, "this member can't use that page")
+        if role == "observer":
+            resp = RedirectResponse("/security", status_code=303)
+            token = sign({"org_id": m["org_id"], "expires": time.time() + 8 * 3600}, observer=True)
+            resp.set_cookie(COOKIE[role], token, httponly=True, samesite="lax", max_age=8 * 3600)
+            return resp
         resp = RedirectResponse("/app" if role == "user" else "/admin", status_code=303)
         resp.set_cookie(COOKIE[role], sign({"member_id": mid, "org_id": m["org_id"], "name": m["display_name"], "roles": m["roles"],
                                             "csrf": secrets.token_urlsafe(18)}), httponly=True, samesite="lax", max_age=8 * 3600)
@@ -621,6 +633,21 @@ def create_app(backend: Backend | None = None, store: DocStore | None = None) ->
         return {"checkout_url": e["checkout_url"]}
 
     # ---------------------------------------------------------------- console (audit chain)
+    @app.get("/security")
+    async def security(request: Request):
+        session = unsign(request.cookies.get(COOKIE["observer"]), observer=True)
+        return page("security.html") if session else RedirectResponse("/enter/observer", status_code=303)
+
+    @app.get("/security/api/events")
+    async def security_events(request: Request):
+        session = unsign(request.cookies.get(COOKIE["observer"]), observer=True)
+        if not session:
+            raise HTTPException(401, "Observer sign-in required")
+        org_id = session["org_id"]
+        feed = await be.control("GET", f"/v1/audit?limit=500&org_id={org_id}")
+        return JSONResponse({"events": events_for_observer(feed["events"], org_id)},
+                            headers={"Cache-Control": "no-store"})
+
     @app.get("/console", response_class=HTMLResponse)
     async def console(request: Request):
         if not (unsign(request.cookies.get(COOKIE["admin"])) or local_only(request)):

@@ -8,6 +8,7 @@ from common import clock
 from common.crypto import hash_obj, sha256_hex
 from common.db import DocStore
 from common.masking import mask
+from common.firewall_privacy import project
 
 COLL = "audit"
 GENESIS = "0" * 64
@@ -29,7 +30,7 @@ class AuditLog:
             seq = (last["seq"] + 1) if last else 1
             prev = last["hash"] if last else GENESIS
             ev = {"seq": seq, "ts": clock.iso(), "actor": actor, "type": type, "org_id": org_id, "request_id": request_id,
-                  "payload": mask(payload or {}), "prev_hash": prev}
+                  "payload": mask(project(payload or {})), "prev_hash": prev}
             ev["hash"] = sha256_hex(prev + hash_obj(ev))
             self.store.put(COLL, f"{seq:09d}", ev)
         for fn in list(self.listeners):

@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 from common.masking import mask_text
+from common.firewall_privacy import redact, user_signals
 
 from . import ScanResult
 from .normalize import normalize
@@ -24,7 +25,7 @@ SENTENCE = re.compile(r"(?<=[.!?;])\s+")
 
 
 def _finding(rule_id: str, severity: str, excerpt: str) -> dict[str, Any]:
-    return {"rule_id": rule_id, "family": rule_id.split(".", 1)[0], "severity": severity, "excerpt": mask_text(excerpt)[:160]}
+    return {"rule_id": rule_id, "family": rule_id.split(".", 1)[0], "severity": severity, "excerpt": mask_text(redact(excerpt)[0])[:160]}
 
 
 class InputFirewall:
@@ -65,6 +66,14 @@ class InputFirewall:
             elif "urgency" in families:
                 found["scam_combo.support_urgency"] = _finding("scam_combo.support_urgency", "medium", n.visible)
 
+        if source == "spender_message":
+            for signal in user_signals(text):
+                key = "spender." + signal
+                found[key] = _finding(key, "medium", "")
+            _, private = redact(text)
+            for category in private:
+                key = "privacy." + category
+                found[key] = _finding(key, "medium", "")
         findings = list(found.values())
         risk = max((f["severity"] for f in findings), key=RISK_ORDER.get, default="none")
         if risk == "low" and len({f["family"] for f in findings if f["severity"] == "low"}) >= 2:
@@ -80,4 +89,5 @@ class InputFirewall:
             clean = " ".join(parts)
         else:
             clean = n.visible
-        return ScanResult(clean_text=clean, findings=findings, risk=risk)
+        return ScanResult(clean_text=redact(clean)[0] if source == "spender_message" else clean,
+                          findings=findings, risk=risk)

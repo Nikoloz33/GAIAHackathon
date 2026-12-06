@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from common import clock
 from common.crypto import Signer, hash_obj, verify_signature
 from common.db import DocStore
+from common.firewall_privacy import redact
 from common.ids import new_id
 from common.masking import mask, mask_text
 from common.money import fmt_gel
@@ -136,15 +137,16 @@ class ControlService:
         if not s:
             raise ControlError("unknown session", 404)
         tid = new_id("tr")
-        self.store.put("transcripts", tid, {"id": tid, "session_id": session_id, "role": role, "text": text[:4000], "ts": clock.iso()})
+        safe_text, _ = redact(text)
+        self.store.put("transcripts", tid, {"id": tid, "session_id": session_id, "role": role, "text": safe_text[:4000], "ts": clock.iso()})
         findings = []
         if role == "user":  # scan spender messages for scam patterns (never blocks the spender)
             res = self.firewall.scan(text, source="spender_message")
             findings = self._store_findings(session_id, "spender_message", res.findings)
             if res.risk in ("medium", "high"):
-                self._alert_scam(s, f"საეჭვო საუბარი: {text[:200]}", res.findings)
+                self._alert_scam(s, f"საეჭვო საუბარი: {safe_text[:200]}", res.findings)
         self.audit.append(f"member:{s['member_id']}" if role == "user" else "agent", f"transcript.{role}",
-                          {"session_id": session_id, "text": text[:500]}, org_id=s["org_id"])
+                          {"session_id": session_id, "text": safe_text[:500]}, org_id=s["org_id"])
         return {"ok": True, "findings": findings}
 
     def transcript(self, session_id: str, limit: int = 20) -> list[dict[str, Any]]:
@@ -160,7 +162,7 @@ class ControlService:
             out.append(doc)
         if findings:
             s = self.store.get("sessions", session_id) if session_id else None
-            self.audit.append("firewall", "firewall.flagged", {"source": source, "findings": findings}, org_id=s["org_id"] if s else None)
+            self.audit.append("firewall", "firewall.flagged", {"source": source, "findings": findings, "session_id": session_id}, org_id=s["org_id"] if s else None)
         return out
 
     def scan(self, text: str, source: str, session_id: str | None = None) -> dict[str, Any]:

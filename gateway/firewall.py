@@ -1,0 +1,58 @@
+"""Read-only projection of Mandati's audit events for the security observer."""
+import re
+from datetime import datetime
+
+from agent.tool_guard import CONTROL, MERCHANT
+
+
+OUTCOMES = {
+    "firewall.flagged": "REVIEW", "alert.scam": "ALERTED",
+    "payment.proposed": "PROPOSED", "approval.approve": "APPROVED",
+    "approval.reject": "REJECTED", "approval.veto": "VETOED",
+    "approval.suggest": "SUGGESTED", "mandate.issued": "ISSUED",
+    "capture.requested": "REQUESTED", "request.withdrawn": "WITHDRAWN",
+}
+TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,70}")
+TRACE = re.compile(r"(?:pr|ses)_[0-9a-f]{12}")
+
+
+def events_for_observer(events: list[dict], org_id: str) -> list[dict]:
+    result = []
+    for event in events:
+        if event.get("org_id") != org_id:
+            continue
+        kind, data = event["type"], event["payload"]
+        detail = {}
+        if kind == "policy.decision":
+            outcome = data.get("action")
+            detail["rules"] = [r["code"] for r in data.get("reasons", [])
+                               if TOKEN.fullmatch(str(r.get("code", "")))]
+        elif kind == "payment.state":
+            outcome = data.get("to")
+        elif kind == "mandate.consume":
+            outcome = "CONSUMED" if data.get("ok") else "DENIED"
+        elif kind == "agent.tool_call":
+            outcome = "EXECUTED" if data.get("ok") else "FAILED"
+            reason = data.get("blocked_reason")
+            if reason in ("unknown tool", "safety review in progress", "unexpected tool argument",
+                          "invalid cart item", "invalid tool argument", "private data in tool arguments"):
+                outcome = "BLOCKED"
+                detail["reason"] = reason
+            tool = str(data.get("tool", "")).partition("__")[2]
+            detail["tool"] = tool if tool in CONTROL or tool in MERCHANT else "unknown"
+        elif kind in OUTCOMES:
+            outcome = OUTCOMES[kind]
+            if kind == "firewall.flagged":
+                detail["rules"] = sorted({f["rule_id"] for f in data.get("findings", [])
+                                          if TOKEN.fullmatch(str(f.get("rule_id", "")))})
+        else:
+            continue
+        if not isinstance(outcome, str) or not TOKEN.fullmatch(outcome):
+            continue
+        if type(data.get("amount_tetri")) is int:
+            detail["amount_tetri"] = data["amount_tetri"]
+        trace = event.get("request_id") or data.get("session_id") or ""
+        result.append({"id": event["seq"], "at": datetime.fromisoformat(event["ts"]).timestamp(),
+                       "subject": trace if TRACE.fullmatch(trace) else "", "kind": kind,
+                       "outcome": outcome, "detail": detail})
+    return result

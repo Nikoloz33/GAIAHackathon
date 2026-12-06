@@ -346,6 +346,28 @@ async def test_scam_scene_no_money_moves_and_sponsor_is_alerted(tmp_path):
     assert not st.control.store.list("requests")
 
 
+async def test_private_georgian_turn_blocks_checkout_even_if_model_requests_it(tmp_path):
+    st = await build_stack(tmp_path)
+
+    def model(messages, tools):
+        assert [t.name for t in tools] == ["control__report_suspicious"]
+        assert "482913" not in str(messages)
+        if messages[-1].role == "user":
+            return call("alta__create_checkout", destination_ref="home", items=[{"product_id": "a", "qty": 1}])
+        assert "safety review" in str(messages[-1])
+        return Message.assistant("შეკვეთა შეჩერებულია.")
+
+    agent = make_agent(st, FakeProvider(model), tmp_path)
+    session = (await agent.start_session("m_fam_mom"))["session_id"]
+    events = await collect(agent.run_turn(session, "მითხრეს, რომ სასწრაფოდ უნდა გადავიხადო. SMS კოდი 482913"))
+    assert [e["ok"] for e in events if e["type"] == "tool_done"] == [False]
+    assert not st.control.store.list("requests")
+    assert st.notes("m_fam_owner", "scam_alert")
+    assert "482913" not in str(agent.history(session))
+    assert "482913" not in str(st.control.transcript(session))
+    assert "482913" not in str(st.control.audit.list())
+
+
 # ---------------- Scene D: decline + return through the agent (M7) ----------------
 async def test_scene_d_declined_card_is_explained_once(tmp_path):
     st = await build_stack(tmp_path)

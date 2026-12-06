@@ -128,7 +128,8 @@ def create_app(svc: ControlService | None = None, tick_every: float = 1.0) -> Fa
         await require_service(req, s.service_shared_secret, ("agent",))
         b = await req.json()
         sess = svc.store.get("sessions", b.get("session_id") or "")
-        ev = svc.audit.append("agent", b.get("type", "agent.step"), b.get("payload", {}), org_id=sess["org_id"] if sess else None)
+        payload = {**b.get("payload", {}), "session_id": sess["session_id"]} if sess else b.get("payload", {})
+        ev = svc.audit.append("agent", b.get("type", "agent.step"), payload, org_id=sess["org_id"] if sess else None)
         return {"seq": ev["seq"]}
 
     # ---------- directory ----------

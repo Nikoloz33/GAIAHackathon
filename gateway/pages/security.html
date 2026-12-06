@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Security · Mandati</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Georgian:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/firewall/dashboard.css"><link rel="icon" href="/static/icon.svg"><script src="/static/firewall/shell.js"></script>
+<style>
+.conn{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-size:13px;color:var(--ok);white-space:nowrap}
+.conn::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.conn.off{color:var(--bad)}
+.toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 16px;font-size:14px}
+.toolbar label{display:flex;align-items:center;gap:8px;font-weight:500;color:var(--second)}
+.toolbar select{height:40px;border-radius:10px;border:1px solid var(--line-2);background:var(--surface);padding:0 12px;max-width:100%}
+.events{display:grid;gap:10px}
+.event{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--accent);padding:14px 18px;border-radius:12px;overflow-wrap:anywhere;box-shadow:var(--shadow)}
+.event.bad{border-left-color:var(--bad)}
+.event .row{display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+.event .muted{font-size:12px;color:var(--muted)}
+.event p{margin:6px 0 0;font-size:14px}
+.event .pill{font-size:12px}
+.event.bad .pill{color:var(--bad);background:var(--bad-soft)}
+.event details{margin-top:8px}
+.event summary{cursor:pointer;color:var(--accent);font-size:13px;font-weight:500}
+.event details .row{padding:6px 10px;border-radius:8px;background:var(--surface-2);margin-top:4px;font-size:13px}
+.event pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface-2);border-radius:10px;padding:12px;font-size:12px;color:var(--second)}
+.empty-ev{padding:28px;border:1px dashed var(--line-2);border-radius:12px;color:var(--muted);text-align:center}
+.cov-summary{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.cov-summary button{cursor:pointer;color:var(--text);font-family:inherit;display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-size:14px}
+.cov-summary button[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.cov-summary button:disabled{cursor:default}
+.cov-summary button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.cov{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.cov-row{padding:18px 20px;border-radius:14px;background:var(--surface);border:1px solid var(--line);display:flex;flex-direction:column;gap:8px;box-shadow:var(--shadow)}
+.cov-head{display:flex;align-items:center;gap:10px}
+.cov-id{font-size:12px;color:var(--muted);min-width:22px;font-weight:500}
+.cov-test{flex:1;margin:0;font-size:16px;font-weight:600}
+.cov-chip{font-size:12px;font-weight:500;padding:2px 10px;border-radius:999px;white-space:nowrap}
+.cov-chip.protected{color:var(--ok);background:var(--ok-soft)}
+.cov-chip.partial{color:var(--warn);background:var(--warn-soft)}
+.cov-chip.gap{color:var(--bad);background:var(--bad-soft)}
+.cov-does{margin:0;font-size:14px;line-height:1.55;color:var(--second)}
+.cov-gap{margin:0;font-size:13px;line-height:1.5;color:var(--muted);padding:9px 12px;border-radius:10px;background:var(--surface-2)}
+.cov-gap b{color:var(--text)}
+.cov-proof{margin:auto 0 0;padding-top:8px;border-top:1px solid var(--line);font-family:var(--mono);font-size:11px;color:var(--accent)}
+.note{font-size:13px;color:var(--muted);margin:14px 0 0}
+@media (max-width:600px){
+  .hdr{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:8px}
+  .hdr .ttl{display:contents}.hdr h1{font-size:19px}.hdr .ttl p{grid-column:1/-1;grid-row:2;margin:0}
+  .hdr .conn{height:32px;padding:0 8px;font-size:11px}.cov-row{padding:16px}.cov-head{flex-wrap:wrap}
+}
+@media (max-width:900px){.cov{grid-template-columns:1fr}}
+</style></head><body>
+<div class="layout" data-default-view="coverage">
+  <div class="scrim" id="scrim"></div>
+  <aside class="side" id="side" aria-label="Navigation">
+    <a class="sb-brand" href="/"><img src="/static/icon.svg" width="40" height="40" alt=""><span class="t"><b>Mandati</b><small>Security · read-only</small></span></a>
+    <nav class="sec" aria-label="Views" style="gap:4px">
+      <a class="nav-item" href="#overview" data-view-link="overview" data-title="Security" data-sub="Monitor payment decisions, blocked requests and alerts to payers."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span class="txt">Overview</span><span class="nbadge red" id="navInc" hidden></span></a>
+      <a class="nav-item" href="#timeline" data-view-link="timeline" data-title="Timeline" data-sub="Follow one request to see which checks ran and how the firewall responded."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg><span class="txt">Timeline</span></a>
+      <a class="nav-item" href="#coverage" data-view-link="coverage" data-title="Protection coverage" data-sub="Follow each example from the request through the security check to the payment decision."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg><span class="txt">Protection coverage</span></a>
+    </nav>
+    <div class="sb-label">Apps</div>
+    <a class="nav-item" href="/app"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg><span class="txt">User</span></a>
+    <a class="nav-item" href="/admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span class="txt">Admin</span></a>
+    <a class="nav-item" href="/lab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/></svg><span class="txt">Scenarios</span></a>
+    <a class="nav-item" href="/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span class="txt">Home</span></a>
+    <div class="sb-foot"><button class="nav-item" data-collapse aria-label="Collapse sidebar"><span class="flip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></svg></span><span class="txt">დამალვა</span></button></div>
+  </aside>
+  <main class="main">
+    <header class="hdr"><button class="iconbtn menu-btn" id="menuBtn" aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+      <div class="ttl"><h1 id="viewTitle">Protection coverage</h1><p id="viewSub">Follow each example from the request through the security check to the payment decision.</p></div>
+      <span class="conn" id="connection" role="status">Connecting…</span>
+      <button class="iconbtn" data-theme-toggle aria-label="Dark mode"></button>
+    </header>
+    <div class="scroll">
+      <section class="view" data-view="overview" hidden>
+        <div class="stat-grid" id="stats"></div>
+        <div class="dash">
+          <div class="pane"><div class="pane-h"><h2>Recent activity</h2><a href="#timeline" data-view-link="timeline">View all</a></div><div class="pane-b" id="recent"></div></div>
+          <div>
+            <div class="pane"><div class="pane-h"><h2>Detection settings</h2></div><div class="pane-b"><div class="kv"><span>User and merchant text</span><b>Georgian and English rules</b></div>
+              <div class="kv"><span>Agent calls</span><b>Tool and argument checks</b></div>
+              <div class="kv"><span>Payment authority</span><b>Signed cart and mandate</b></div>
+              </div></div>
+            <div class="pane"><div class="pane-h"><h2>Protection coverage</h2><a href="#coverage" data-view-link="coverage">Details</a></div><div class="pane-b qs" id="covBars"></div></div>
+          </div>
+        </div>
+      </section>
+      <section class="view" data-view="timeline" hidden>
+        <div class="toolbar"><label>View <select id="view"><option value="all">Live timeline</option><option value="incidents">Incidents</option></select></label><label>Trace / request <select id="trace"><option value="">All requests</option></select></label></div>
+        <div id="events" class="events" aria-live="polite"></div>
+        <p class="note">Select a request to follow its policy decision, approval and payment state. This view covers the latest 500 audit entries for the organization.</p>
+      </section>
+      <section class="view" data-view="coverage">
+        <div class="cov-summary" id="covSummary" role="group" aria-label="Filter examples by protection status"></div>
+        <div class="cov" id="fwMatrix"></div>
+        <p class="note">Rules screen messages and tool calls. Payment policies check spending limits, the recipient and payer approval before a charge.</p>
+      </section>
+    </div>
+  </main>
+</div>
+<script src="/static/firewall/coverage.js"></script><script>
+(function(){const c=vpRenderCoverage(document.getElementById('fwMatrix'));const s=document.getElementById('covSummary');const total=VP_COVERAGE.length;
+for(const [k,l,tone] of [['protected','Protected','green'],['partial','Partial','orange'],['gap','Not yet','red']]){
+  const w=document.createElement('button'),b=document.createElement('b'),d=document.createElement('span');b.textContent=c[k];d.className='cov-chip '+k;d.textContent=l;w.type='button';w.disabled=c[k]===0;w.setAttribute('aria-controls','fwMatrix');w.setAttribute('aria-pressed','false');
+  w.addEventListener('click',()=>{
+    const active=w.getAttribute('aria-pressed')==='false';
+    for(const button of s.children)button.setAttribute('aria-pressed',String(active && button===w));
+    for(const example of document.querySelectorAll('#fwMatrix .cov-row'))example.hidden=active && !example.classList.contains('st-'+k);
+  });
+  w.append(b,d);s.append(w);
+  const row=document.createElement('div');row.className='qs-row';const top=document.createElement('div');top.className='top';const n=document.createElement('span'),v=document.createElement('b');
+  n.textContent=l;v.textContent=c[k]+' / '+total;top.append(n,v);const bar=document.createElement('div');bar.className='pbar '+tone;const fill=document.createElement('span');fill.style.width=(100*c[k]/total)+'%';bar.append(fill);row.append(top,bar);
+  document.getElementById('covBars').append(row)}})();
+const SICON={events:'<path d="M3 12h4l3-8 4 16 3-8h4"/>',alert:'<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
+  block:'<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>',bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
+  ok:'<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>'};
+const svg=n=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+SICON[n]+'</svg>';
+function stats(){
+  const inc=rows.filter(incident).length, blocked=rows.filter(r=>/BLOCK|DENY|DENIED|QUARANTINE/i.test(r.outcome)).length, alerts=rows.filter(r=>r.kind==='alert.scam').length;
+  const card=(i,t,l,v,sub)=>'<div class="stat"><div class="r1"><span class="stat-ic '+t+'">'+svg(i)+'</span></div><div class="lbl">'+l+'</div><div class="val">'+v+'</div><div class="sub">'+sub+'</div></div>';
+  document.getElementById('stats').innerHTML=card('events','t-blue','Events recorded',rows.length,'in the current event feed')+card('alert','t-orange','Incidents',inc,'blocks, reviews, redactions')+
+    card('block','t-red','Blocked or denied',blocked,'stopped before money moved')+card('bell','t-violet','Payer alerts',alerts,'scam or override warnings sent');
+  const nb=document.getElementById('navInc');nb.hidden=!inc;nb.textContent=inc;
+  const rec=document.getElementById('recent');rec.replaceChildren();const last=rows.slice(-7).reverse();
+  if(!last.length){rec.append(el('div','No recorded events yet. Open the shopper to begin.','empty-ev'));return}
+  for(const r of last){const bad=incident(r);const row=el('div','','act-row');const ic=el('span','','stat-ic '+(bad?'t-red':'t-green'));ic.innerHTML=svg(bad?'alert':'ok');
+    const t=el('div','','t');t.append(el('b',r.kind+' · '+r.outcome),el('small',(r.detail.reason||r.detail.deny_code||r.subject||'System').toString().replaceAll('_',' ')));
+    row.append(ic,t,el('time',new Date(r.at*1000).toLocaleTimeString()));rec.append(row)}}
+let rows=[];
+const view=document.getElementById('view'), trace=document.getElementById('trace'), events=document.getElementById('events'), connection=document.getElementById('connection');
+function incident(r){return ['BLOCKED','REVIEW','ALERTED','DENIED','DENY','FAILED','REJECTED','VETOED','PENDING_APPROVAL','APPROVE'].includes(r.outcome);}
+function el(tag,text,cls){const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n;}
+function render(){events.replaceChildren();const selected=rows.filter(r=>(view.value==='all'||incident(r))&&(!trace.value||r.subject===trace.value)).slice(-120).reverse();
+if(!selected.length){events.append(el('div','No recorded events for this view. Open the shopper to begin.','empty-ev'));return;}
+for(const r of selected){const card=el('article','','event'+(incident(r)?' bad':''));const line=el('div','','row');line.append(el('strong',r.kind),el('span',r.outcome,'pill'));card.append(line,el('div',new Date(r.at*1000).toLocaleTimeString()+' · '+(r.subject||'System')+' · #'+r.id,'muted'));
+const rules=r.detail.rules||[];
+if(r.detail.reason)card.append(el('p',r.detail.reason));
+if(rules.length)card.append(el('p',rules.join(' · ')));
+if(r.detail.tool)card.append(el('p',r.detail.tool));
+if(Number.isInteger(r.detail.amount_tetri))card.append(el('p',(r.detail.amount_tetri/100).toFixed(2)+' ₾'));
+events.append(card);}}
+async function poll(){
+  try {
+    const response=await fetch('/security/api/events',{cache:'no-store'});
+    if(response.status===401){location.replace('/enter/observer');return}
+    if(!response.ok)throw Error();
+    const next=(await response.json()).events;
+    if(JSON.stringify(rows)!==JSON.stringify(next)){
+      rows=next;
+      const previous=trace.value;
+      const all=el('option','All requests');all.value='';trace.replaceChildren(all);
+      for(const id of new Set(rows.map(r=>r.subject).filter(Boolean))){
+        const option=el('option',id);option.value=id;trace.append(option);
+      }
+      trace.value=Array.from(trace.options).some(o=>o.value===previous)?previous:'';
+      render();stats();
+    }
+    connection.className='conn';connection.textContent='Live · '+new Date().toLocaleTimeString();
+  }catch{connection.className='conn off';connection.textContent='Disconnected · retrying'}
+  setTimeout(poll,2500);
+}
+view.addEventListener('change',render);trace.addEventListener('change',render);render();stats();poll();
+document.getElementById('menuBtn').addEventListener('click',()=>{document.getElementById('side').classList.add('open');document.getElementById('scrim').classList.add('open')});
+document.getElementById('scrim').addEventListener('click',()=>{document.getElementById('side').classList.remove('open');document.getElementById('scrim').classList.remove('open')});
+</script></body></html>

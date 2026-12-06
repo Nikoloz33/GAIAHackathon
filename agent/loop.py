@@ -14,6 +14,7 @@ from typing import Any, AsyncIterator, Callable
 
 from common import clock
 from common.db import DocStore
+from common.firewall_privacy import project, redact, user_signals
 from common.sse import Broadcaster
 from llm.base import LLMProvider
 from llm.types import Completed, LLMError, Message, TextDelta, ToolCallStarted
@@ -101,19 +102,24 @@ class AgentService:
 
     async def _turn(self, session_id: str, text: str, system_event: bool) -> AsyncIterator[dict[str, Any]]:
         ses = self.session(session_id)
-        messages = [Message.model_validate(m) for m in ses["messages"]][-MAX_HISTORY:]
+        messages = [Message.model_validate(project(m)) for m in ses["messages"][-MAX_HISTORY:]]
         while messages and messages[0].role == "tool":  # don't start the window on an orphaned tool result
             messages.pop(0)
         # only the platform may start a message with "[system event]"; a spender typing it is neutralised
         content = f"[system event] {text}" if system_event else SPOOF.sub(lambda m: f"({m.group(1).strip()})", text)
         await self.host.transcript(session_id, "system" if system_event else "user", text)  # logged BEFORE the model sees it
-        messages.append(Message.user(content))
+        clean, private = redact(content)
+        review = not system_event and bool(private or user_signals(text))
+        messages.append(Message.user(clean))
         yield {"type": "turn_started", "system_event": system_event}
         system = system_prompt(ses["member_name"], ses["org_name"], ses.get("tone", "standard"))
         state = {"final_text": ""}
         error: str | None = None
         try:
             async with self.hub_factory(ses) as hub:
+                hub.restricted = review
+                if review:
+                    hub.specs = [s for s in hub.specs if s.name == "control__report_suspicious"]
                 try:  # caught here: errors escaping through the MCP clients' task groups become ExceptionGroups
                     async for ev in self._steps(session_id, hub, messages, system, state):
                         yield ev
@@ -129,7 +135,7 @@ class AgentService:
             messages.append(Message.assistant(final_text))
             yield {"type": "error", "message": error[:200]}
             yield {"type": "text_delta", "text": final_text}
-        self.store.update("sessions", session_id, lambda d: {**d, "messages": [m.model_dump() for m in messages]})
+        self.store.update("sessions", session_id, lambda d: {**d, "messages": [project(m.model_dump()) for m in messages]})
         if final_text:
             await self.host.transcript(session_id, "assistant", final_text)
             await self.host.audit(session_id, "agent.reply", {"text": final_text[:500]})
@@ -140,7 +146,8 @@ class AgentService:
         """Model -> tool calls -> results, until the model answers without tools (max MAX_STEPS)."""
         for _ in range(MAX_STEPS):
             response = None
-            async for ev in self.provider.stream(messages, hub.specs, system=system):
+            safe_messages = [Message.model_validate(project(m.model_dump())) for m in messages]
+            async for ev in self.provider.stream(safe_messages, hub.specs, system=system):
                 if isinstance(ev, TextDelta):
                     yield {"type": "text_delta", "text": ev.text}
                 elif isinstance(ev, ToolCallStarted):
@@ -158,12 +165,14 @@ class AgentService:
             if msg.text:
                 yield {"type": "text_break"}
             for c in msg.tool_calls:
-                yield {"type": "tool_started", "id": c.id, "name": c.name, "args": c.arguments}
+                yield {"type": "tool_started", "id": c.id, "name": c.name, "args": project(c.arguments)}
             outcomes = await asyncio.gather(*(hub.call(c.name, c.arguments) for c in msg.tool_calls))
             for c, out in zip(msg.tool_calls, outcomes):
                 messages.append(Message.tool_result(c.id, out.content, out.is_error))
-                await self.host.audit(session_id, "agent.tool_call", {"tool": c.name, "args": c.arguments, "ok": not out.is_error,
-                                                                      "result": out.content[:300], "firewall_findings": len(out.findings)})
+                await self.host.audit(session_id, "agent.tool_call", {"tool": c.name, "args": project(c.arguments),
+                                                                      "result": redact(out.content)[0][:300], "ok": not out.is_error,
+                                                                      "blocked_reason": out.blocked,
+                                                                      "firewall_findings": len(out.findings)})
                 yield {"type": "tool_done", "id": c.id, "name": c.name, "ok": not out.is_error,
                        "error": out.content[:300] if out.is_error else None, "firewall": bool(out.findings)}
                 card = _card(c.name.split("__", 1)[-1], out.data)
