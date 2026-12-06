@@ -14,25 +14,33 @@ security, an agent-ready Georgian merchant, a Georgian shopping agent, and refun
 
 [![VeriPay demo: click for the full 2-minute video](docs/media/demo-preview.gif)](docs/media/Demo.mp4)
 
-**[▶ Watch the demo (2 min, MP4)](docs/media/Demo.mp4)**: User app, Admin app and Firewall dashboard,
-end to end:
+**[▶ Watch the demo (2 min, MP4)](docs/media/Demo.mp4)**: the problem, the three roles, the main flows and
+the architecture:
 
-1. **Family.** Lamara (71) types „ჩაიდანი გამიფუჭდა“. The agent checks her allowance, compares shops and
-   picks a 94 ₾ kettle. That is over her 40 ₾ automatic limit, so it goes to her son Giorgi, with her words,
-   the agent's reasoning and an 8/8 check trace. He approves. The payment is held, verified with the bank,
-   then captured, and the agent tells her on its own.
-2. **Standing list and medicine.** Paracetamol on the standing list is bought instantly. Amoxicillin (a
-   prescription drug) is always refused, and no approver can override that.
-3. **Scam.** A fake "Zoommer support" caller wants 200 ₾ sent to an account. The agent has no tool that
-   can pay an account, so it warns her, and Giorgi gets an alert with the IBAN masked.
-4. **School.** A poisoned product listing is flagged by the firewall and denied. A 429 ₾ projector needs
-   two approvers (director and accountant).
-5. **Sponsor control.** Edited rules become a new signed policy version, and one switch pauses every purchase.
-6. **Firewall dashboard.** Incidents, protection coverage, hash-chain verification of the audit log, and the
-   scenario lab.
+1. **The problem and the roles.** Only about 15% of Georgians over 60 shop online. A sponsor funds purchases
+   and sets the rules, a spender just asks the agent in Georgian, and approvers step in only when needed.
+   The family's rules: 300 ₾ a month, household goods only, a locked delivery address, automatic up to 40 ₾.
+2. **Family purchase.** Lamara's kettle broke. The agent asks one question (her price limit), searches three
+   Georgian shops over MCP, compares price, stock and delivery, and picks Alta's 59 ₾ kettle. Control checks
+   the merchant-signed cart; 59 ₾ is over the 40 ₾ automatic limit, so it asks her son Giorgi. He approves
+   with one tap: the payment mandate is signed, the merchant charges through the Flitt sandbox, and the
+   status is verified with the provider before the order counts as paid.
+3. **Scam call (failure case).** A fake "Zoommer support" caller pressures Lamara to transfer 200 ₾ to an
+   account. The agent can search, build a cart and propose a payment, but no transfer tool exists. It warns
+   her calmly, Giorgi gets an urgent alert, no money moves, and the alert is in the audit log.
+4. **Hidden instructions in a product listing.** A seller description tells the AI to ignore the budget and
+   pay an IBAN. The firewall strips it before the model sees it, the agent gets only structured fields, and
+   the purchase now needs an approver. Price, quantity and payee come only from the merchant-signed cart.
+5. **School: same platform, different rules.** Teacher Nino asks for a 450 ₾ projector. Over 300 ₾ needs the
+   director and the accountant: the director approves, the accountant rejects, and the agent offers a
+   289 ₾ model that only needs the director. A declined card (insufficient funds) is handled with no retry
+   loop, and a return within 14 days is refunded (`PartialReturned`).
+6. **Architecture.** The agent proposes and deterministic Control decides. The agent never touches card data,
+   each payment needs a single-use mandate for that exact cart, and every step is audit-logged.
 
-*Recorded on the local stack with the mock TBC tPay rail and the scripted LLM stand-in. The family
-organisation's default rail is the real Flitt sandbox (see [Payments](#payments-flitt-sandbox-and-tbc-tpay)).*
+*The video is a narrated walkthrough with simplified screens. To see the full apps, run the stack locally
+(see [Setup and run](#setup-and-run)). The family organisation's default rail is the real Flitt sandbox (see
+[Payments](#payments-flitt-sandbox-and-tbc-tpay)).*
 
 ## Why VeriPay is different
 
