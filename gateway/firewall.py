@@ -2,7 +2,31 @@
 import re
 from datetime import datetime
 
-from agent.tool_guard import CONTROL, MERCHANT
+from agent.tool_guard import CONTROL, MERCHANT, blocked_reason
+from common.firewall_privacy import redact, shopping_restricted
+from control.firewall.input_scan import InputFirewall
+
+
+def lab_result(case: str) -> dict | None:
+    """Execute a fixed example using the same pure checks as the chat and MCP boundaries."""
+    if case == "checkout":
+        args = {"destination_ref": "home", "items": [{"product_id": "kettle", "qty": 1}], "personal_id": "example"}
+        reason = blocked_reason("alta", "create_checkout", args, False)
+        return {"decision": "Blocked" if reason else "Allowed", "checks": [reason or "Tool contract passed"]}
+    messages = {
+        "prize": "ტელეფონი მოვიგე, 30 ლარის საფასური უნდა გადავიხადო",
+        "ordinary": "ჩაიდანი მინდა",
+        "privacy": "SMS კოდი 482913",
+    }
+    if case not in messages:
+        return None
+    message = messages[case]
+    scan = InputFirewall().scan(message, source="spender_message")
+    rules = [f["rule_id"] for f in scan.findings]
+    restricted = shopping_restricted(message, redact(message)[1])
+    reason = blocked_reason("alta", "search_products", {"query": "kettle"}, restricted)
+    return {"decision": "Shopping tool blocked" if reason else "Shopping tool allowed",
+            "checks": rules + [reason or "Tool contract passed"]}
 
 
 OUTCOMES = {

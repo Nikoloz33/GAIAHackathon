@@ -14,7 +14,7 @@ from typing import Any, AsyncIterator, Callable
 
 from common import clock
 from common.db import DocStore
-from common.firewall_privacy import project, redact, user_signals
+from common.firewall_privacy import project, redact, shopping_restricted
 from common.sse import Broadcaster
 from llm.base import LLMProvider
 from llm.types import Completed, LLMError, Message, TextDelta, ToolCallStarted
@@ -109,7 +109,7 @@ class AgentService:
         content = f"[system event] {text}" if system_event else SPOOF.sub(lambda m: f"({m.group(1).strip()})", text)
         await self.host.transcript(session_id, "system" if system_event else "user", text)  # logged BEFORE the model sees it
         clean, private = redact(content)
-        review = not system_event and bool(private or user_signals(text))
+        review = not system_event and shopping_restricted(text, private)
         messages.append(Message.user(clean))
         yield {"type": "turn_started", "system_event": system_event}
         system = system_prompt(ses["member_name"], ses["org_name"], ses.get("tone", "standard"))

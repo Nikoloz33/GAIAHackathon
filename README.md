@@ -248,7 +248,7 @@ Details are in [docs/decisions.md](docs/decisions.md#4-what-wed-ask-tbc-for-prop
 
 ## Control and security
 
-Open **გადახდების უსაფრთხოება** on the home page or go to `/security` for the read-only firewall dashboard. The coverage cards explain the checks, and the timeline shows actual decisions for the selected organization. [Firewall integration and demonstration guide](docs/agent-firewall.md)
+Open **Firewall** on the home page or go to `/security` for the read-only firewall dashboard. The coverage cards explain the checks, and the timeline shows actual decisions for the selected organization. [Firewall integration and demonstration guide](docs/agent-firewall.md)
 
 **The decision pipeline** (`control/policy/engine.py`) is pure functions and collects every reason, in
 Georgian and English.

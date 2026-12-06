@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Security · Mandati</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Georgian:wght@400;500;600;700&display=swap" rel="stylesheet">
+<title>Firewall</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Georgian:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/firewall/dashboard.css"><link rel="icon" href="/static/icon.svg"><script src="/static/firewall/shell.js"></script>
 <style>
 .conn{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-size:13px;color:var(--ok);white-space:nowrap}
@@ -51,17 +51,14 @@
 <div class="layout" data-default-view="coverage">
   <div class="scrim" id="scrim"></div>
   <aside class="side" id="side" aria-label="Navigation">
-    <a class="sb-brand" href="/"><img src="/static/icon.svg" width="40" height="40" alt=""><span class="t"><b>Mandati</b><small>Security · read-only</small></span></a>
+    <a class="sb-brand" href="/security#coverage"><img src="/static/icon.svg" width="40" height="40" alt=""><span class="t"><b>Firewall</b><small>Transaction security</small></span></a>
     <nav class="sec" aria-label="Views" style="gap:4px">
-      <a class="nav-item" href="#overview" data-view-link="overview" data-title="Security" data-sub="Monitor payment decisions, blocked requests and alerts to payers."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span class="txt">Overview</span><span class="nbadge red" id="navInc" hidden></span></a>
+      <a class="nav-item" href="#overview" data-view-link="overview" data-title="Overview" data-sub="Monitor payment decisions, blocked requests and alerts to payers."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span class="txt">Overview</span><span class="nbadge red" id="navInc" hidden></span></a>
       <a class="nav-item" href="#timeline" data-view-link="timeline" data-title="Timeline" data-sub="Follow one request to see which checks ran and how the firewall responded."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg><span class="txt">Timeline</span></a>
       <a class="nav-item" href="#coverage" data-view-link="coverage" data-title="Protection coverage" data-sub="Follow each example from the request through the security check to the payment decision."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg><span class="txt">Protection coverage</span></a>
+      <a class="nav-item" aria-label="Audit" href="#audit" data-view-link="audit" data-title="Audit" data-sub="Inspect your organization’s recent records and verify the integrity of the audit chain."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3h12v18H6z M9 8h6M9 12h6M9 16h4"/></svg><span class="txt">Audit</span></a>
+      <a class="nav-item" aria-label="Lab" href="#lab" data-view-link="lab" data-title="Lab" data-sub="Run an example through the firewall to see which rules apply."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/></svg><span class="txt">Lab</span></a>
     </nav>
-    <div class="sb-label">Apps</div>
-    <a class="nav-item" href="/app"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg><span class="txt">User</span></a>
-    <a class="nav-item" href="/admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span class="txt">Admin</span></a>
-    <a class="nav-item" href="/lab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/></svg><span class="txt">Scenarios</span></a>
-    <a class="nav-item" href="/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span class="txt">Home</span></a>
     <div class="sb-foot"><button class="nav-item" data-collapse aria-label="Collapse sidebar"><span class="flip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></svg></span><span class="txt">დამალვა</span></button></div>
   </aside>
   <main class="main">
@@ -88,6 +85,21 @@
         <div class="toolbar"><label>View <select id="view"><option value="all">Live timeline</option><option value="incidents">Incidents</option></select></label><label>Trace / request <select id="trace"><option value="">All requests</option></select></label></div>
         <div id="events" class="events" aria-live="polite"></div>
         <p class="note">Select a request to follow its policy decision, approval and payment state. This view covers the latest 500 audit entries for the organization.</p>
+      </section>
+      <section class="view" data-view="audit" hidden>
+        <div class="pane"><div class="pane-h"><h2>Audit integrity</h2><button class="fw-action" id="verifyAudit" type="button">Verify chain</button></div>
+          <div class="pane-b" id="auditStatus" role="status">Verify the recorded hashes across the system.</div></div>
+        <div class="pane"><div class="pane-h"><h2>Recent organization records</h2><button class="fw-action" id="refreshAudit" type="button">Refresh</button></div>
+          <div class="pane-b" id="auditList" aria-live="polite"></div></div>
+      </section>
+      <section class="view" data-view="lab" hidden>
+        <div class="pane"><div class="pane-h"><h2>Check a scenario</h2></div><div class="pane-b">
+          <div class="toolbar"><label>Scenario <select id="labCase">
+            <option value="prize">Prize with a fee</option><option value="ordinary">Ordinary shopping request</option>
+            <option value="privacy">Private verification code</option><option value="checkout">Unexpected checkout field</option>
+          </select></label><button class="fw-action" id="runCase" type="button">Run check</button></div>
+          <p class="cov-ex" id="caseInput"></p><p class="note">Each run evaluates the rules locally without placing an order.</p>
+          <div id="labResult" aria-live="polite"></div></div></div>
       </section>
       <section class="view" data-view="coverage">
         <div class="cov-summary" id="covSummary" role="group" aria-label="Filter examples by protection status"></div>
@@ -121,7 +133,7 @@ function stats(){
     card('block','t-red','Blocked or denied',blocked,'stopped before money moved')+card('bell','t-violet','Payer alerts',alerts,'scam or override warnings sent');
   const nb=document.getElementById('navInc');nb.hidden=!inc;nb.textContent=inc;
   const rec=document.getElementById('recent');rec.replaceChildren();const last=rows.slice(-7).reverse();
-  if(!last.length){rec.append(el('div','No recorded events yet. Open the shopper to begin.','empty-ev'));return}
+  if(!last.length){rec.append(el('div','No recorded events yet.','empty-ev'));return}
   for(const r of last){const bad=incident(r);const row=el('div','','act-row');const ic=el('span','','stat-ic '+(bad?'t-red':'t-green'));ic.innerHTML=svg(bad?'alert':'ok');
     const t=el('div','','t');t.append(el('b',r.kind+' · '+r.outcome),el('small',(r.detail.reason||r.detail.deny_code||r.subject||'System').toString().replaceAll('_',' ')));
     row.append(ic,t,el('time',new Date(r.at*1000).toLocaleTimeString()));rec.append(row)}}
@@ -130,7 +142,7 @@ const view=document.getElementById('view'), trace=document.getElementById('trace
 function incident(r){return ['BLOCKED','REVIEW','ALERTED','DENIED','DENY','FAILED','REJECTED','VETOED','PENDING_APPROVAL','APPROVE'].includes(r.outcome);}
 function el(tag,text,cls){const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n;}
 function render(){events.replaceChildren();const selected=rows.filter(r=>(view.value==='all'||incident(r))&&(!trace.value||r.subject===trace.value)).slice(-120).reverse();
-if(!selected.length){events.append(el('div','No recorded events for this view. Open the shopper to begin.','empty-ev'));return;}
+if(!selected.length){events.append(el('div','No recorded events for this view.','empty-ev'));return;}
 for(const r of selected){const card=el('article','','event'+(incident(r)?' bad':''));const line=el('div','','row');line.append(el('strong',r.kind),el('span',r.outcome,'pill'));card.append(line,el('div',new Date(r.at*1000).toLocaleTimeString()+' · '+(r.subject||'System')+' · #'+r.id,'muted'));
 const rules=r.detail.rules||[];
 if(r.detail.reason)card.append(el('p',r.detail.reason));
@@ -161,4 +173,4 @@ async function poll(){
 view.addEventListener('change',render);trace.addEventListener('change',render);render();stats();poll();
 document.getElementById('menuBtn').addEventListener('click',()=>{document.getElementById('side').classList.add('open');document.getElementById('scrim').classList.add('open')});
 document.getElementById('scrim').addEventListener('click',()=>{document.getElementById('side').classList.remove('open');document.getElementById('scrim').classList.remove('open')});
-</script></body></html>
+</script><script src="/static/firewall/inspection.js"></script></body></html>

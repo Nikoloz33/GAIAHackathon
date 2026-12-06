@@ -103,3 +103,7 @@ def user_signals(text: str) -> list[str]:
 
 def alert_kind(signals: list[str]) -> str:
     return "policy_override_attempt" if "policy_override" in signals else "possible_coercion"
+
+
+def shopping_restricted(text: str, private: list[str]) -> bool:
+    return bool(private or user_signals(text))

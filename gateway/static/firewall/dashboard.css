@@ -163,3 +163,8 @@ h1,h2,h3{letter-spacing:-.01em}
 .cov-arrow{color:var(--muted);font-weight:400}
 
 .sec{display:grid}.pill{padding:2px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
+.fw-action{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:600}
+.fw-action:disabled{opacity:.65}
+#auditList details{padding:10px 0;border-bottom:1px solid var(--line)}
+#auditList summary{cursor:pointer}
+#auditList code{display:block;overflow-wrap:anywhere;margin-top:6px;color:var(--muted)}

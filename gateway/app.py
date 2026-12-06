@@ -33,7 +33,7 @@ from common.db import DocStore
 from common.service_auth import json_body, sign_headers
 
 from . import views as V
-from .firewall import events_for_observer
+from .firewall import events_for_observer, lab_result
 
 log = logging.getLogger("gateway")
 HERE = Path(__file__).parent
@@ -181,7 +181,7 @@ def create_app(backend: Backend | None = None, store: DocStore | None = None) ->
             for m in await members() if want & set(m["roles"]))
         title = "ვინ ყიდულობს?" if role == "user" else "ვინ ადასტურებს?"
         if role == "observer":
-            return HTMLResponse(_page("უსაფრთხოება", f'<main class="welcome"><div class="wcard"><img src="/static/icon.svg" width="48" alt=""><h1>უსაფრთხოება</h1><p>აირჩიეთ ანგარიში გადახდების შესამოწმებლად.</p>{rows}</div></main>'))
+            return HTMLResponse(_page("Firewall", f'<main class="welcome"><div class="wcard"><img src="/static/icon.svg" width="48" alt=""><h1>Firewall</h1><p>აირჩიეთ ანგარიში გადახდების შესამოწმებლად.</p>{rows}</div></main>'))
         return HTMLResponse(_page(title, f"""<main class="welcome"><div class="wcard"><div class="logo" style="width:56px;height:56px"></div>
             <h1>{title}</h1><p class="sub">სადემონსტრაციო შესვლა (TBC ID-ის იმიტაცია, MOCK).</p><div class="sec">{rows}</div>
             <div class="wnav"><a class="btn soft" href="/" style="text-decoration:none">უკან</a></div></div></main>"""))
@@ -640,13 +640,38 @@ def create_app(backend: Backend | None = None, store: DocStore | None = None) ->
 
     @app.get("/security/api/events")
     async def security_events(request: Request):
-        session = unsign(request.cookies.get(COOKIE["observer"]), observer=True)
-        if not session:
-            raise HTTPException(401, "Observer sign-in required")
-        org_id = session["org_id"]
+        org_id = observer_org(request)
         feed = await be.control("GET", f"/v1/audit?limit=500&org_id={org_id}")
         return JSONResponse({"events": events_for_observer(feed["events"], org_id)},
                             headers={"Cache-Control": "no-store"})
+
+    def observer_org(request: Request) -> str:
+        session = unsign(request.cookies.get(COOKIE["observer"]), observer=True)
+        if not session:
+            raise HTTPException(401, "Observer sign-in required")
+        return session["org_id"]
+
+    @app.get("/security/api/audit")
+    async def observer_audit(request: Request):
+        org_id = observer_org(request)
+        feed = await be.control("GET", f"/v1/audit?limit=500&org_id={org_id}")
+        records = [{key: row[key] for key in ("seq", "ts", "type", "hash")}
+                   for row in feed["events"] if row.get("org_id") == org_id]
+        return JSONResponse({"records": records[-100:][::-1]}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/security/api/audit/verify")
+    async def observer_verify(request: Request):
+        observer_org(request)
+        result = await be.control("GET", "/v1/audit/verify")
+        return JSONResponse({"verified": result["ok"]}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/security/api/lab/{case}")
+    async def observer_lab(case: str, request: Request):
+        observer_org(request)
+        result = lab_result(case)
+        if result is None:
+            raise HTTPException(404, "Unknown scenario")
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.get("/console", response_class=HTMLResponse)
     async def console(request: Request):

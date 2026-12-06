@@ -42,6 +42,13 @@ def test_organization_observer_is_read_only_and_excludes_free_text(tmp_path):
         assert client.get("/security").headers["location"] == "/enter/observer"
         assert client.get("/security/api/events").status_code == 401
         assert client.post("/enter/observer", data={"member_id": "owner"}).status_code == 303
+        for route in ["/security/api/audit", "/security/api/audit/verify", "/security/api/lab/prize"]:
+            with TestClient(app) as guest:
+                assert guest.get(route).status_code == 401
+        for case, decision in {"prize": "Shopping tool blocked", "ordinary": "Shopping tool allowed",
+                               "privacy": "Shopping tool blocked", "checkout": "Blocked"}.items():
+            assert client.get("/security/api/lab/" + case).json()["decision"] == decision
+        assert client.get("/security/api/lab/unknown").status_code == 404
         token = client.cookies["mandati_observer"]
         assert client.get("/security").status_code == 200
         client.cookies.set("mandati_admin", token)
@@ -57,3 +64,8 @@ def test_organization_observer_is_read_only_and_excludes_free_text(tmp_path):
         assert reply.json()["events"][0]["detail"] == {"rules": ["PER_ITEM_MAX"]}
         assert "private words" not in reply.text
         assert client.post("/security/api/events").status_code == 405
+        backend.control.return_value = {"events": [{**event, "hash": "digest"}, {**event, "org_id": "other"}]}
+        audit = client.get("/security/api/audit").json()["records"]
+        assert audit == [{"seq": 7, "ts": event["ts"], "type": "policy.decision", "hash": "digest"}]
+        backend.control.return_value = {"ok": False, "broken_at_seq": 5}
+        assert client.get("/security/api/audit/verify").json() == {"verified": False}

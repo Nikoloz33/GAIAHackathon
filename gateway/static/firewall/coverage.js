@@ -36,7 +36,7 @@ window.VP_COVERAGE = [
   {id:"SD", test:"Security log", status:"partial",
    ex:"Live timeline at /security",
    by:["wall","Organization-scoped observer and hash-chained audit"], res:"Observer can follow recorded payment decisions",
-   gap:"Hash verification runs in the audit console; the chain has no external anchor"}
+   gap:"Hash verification runs in Firewall Audit; the chain has no external anchor"}
 ];
 window.VP_STATUS = {protected:"Protected", partial:"Partial", gap:"Not yet"};
 window.VP_KIND = {rule:"Rule", wall:"Payment policy", model:"Model"};
