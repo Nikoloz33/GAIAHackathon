@@ -3,6 +3,7 @@ LLM under namespaced names, and runs every merchant tool result through the Cont
 BEFORE the model sees it (seller text is untrusted)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
@@ -23,6 +24,7 @@ ScanFn = Callable[[str, str], Awaitable[dict[str, Any]]]
 MAX_RESULT_CHARS = 6000
 SCAN_MIN_LEN = 25
 SHORT_TEXT_SCANNER = InputFirewall()
+REVIEW_WAIT_S = 10  # propose_payment waits at most this long for the AI scam review of the same message
 
 
 @dataclass
@@ -42,7 +44,7 @@ class MCPHub(AbstractAsyncContextManager):
         self.trusted = trusted
         self.clients: dict[str, Client] = {}
         self.specs: list[ToolSpec] = []
-        self.restricted = False
+        self.before_payment: asyncio.Task | None = None  # this turn's AI scam review; payment proposals wait for it
         self._stack: AsyncExitStack | None = None
 
     async def __aenter__(self) -> "MCPHub":
@@ -75,9 +77,12 @@ class MCPHub(AbstractAsyncContextManager):
             return ToolOutcome(full_name, json.dumps({"error": "unknown tool"}), True, blocked="unknown tool")
         if "__invalid_json__" in args:
             return ToolOutcome(full_name, json.dumps({"error": "arguments were not valid JSON; retry with valid JSON"}), True)
-        reason = blocked_reason(server, tool, args, self.restricted)
+        reason = blocked_reason(server, tool, args)
         if reason or not any(spec.name == full_name for spec in self.specs):
             return ToolOutcome(full_name, json.dumps({"error": reason or "unknown tool"}), True, blocked=reason or "unknown tool")
+        if (server, tool) == ("control", "propose_payment") and self.before_payment is not None:
+            # A scam verdict on this very message must reach Control before it decides about the payment.
+            await asyncio.wait({self.before_payment}, timeout=REVIEW_WAIT_S)
         try:
             res = await client.call_tool(tool, args)
         except Exception as e:

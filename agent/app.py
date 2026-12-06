@@ -29,6 +29,7 @@ from llm.types import LLMError
 from .host import HttpControlHost
 from .loop import AgentService
 from .mcp_hub import MCPHub
+from .scam_review import ScamReviewer
 from .voice import Voice, build_tts, build_voice, speakable
 
 log = logging.getLogger("agent.app")
@@ -72,6 +73,7 @@ def build_service(provider: LLMProvider | None = None) -> AgentService:
             log.error("LLM not configured: %s", e)
             provider = UnconfiguredProvider(str(e))
     host = HttpControlHost(s.control_url, s.service_shared_secret)
+    reviewer = build_reviewer(s, provider)
 
     def hub_factory(ses: dict[str, Any]) -> MCPHub:
         connectors = {"control": http_connector(f"{s.control_url}/mcp", {"Authorization": f"Bearer {ses['token']}"})}
@@ -80,7 +82,21 @@ def build_service(provider: LLMProvider | None = None) -> AgentService:
         return MCPHub(connectors, scan=lambda text, source: host.scan(text, source, ses["session_id"]))
 
     s.data_path.mkdir(parents=True, exist_ok=True)
-    return AgentService(provider, host, hub_factory, DocStore(s.data_path / "agent.db"))
+    return AgentService(provider, host, hub_factory, DocStore(s.data_path / "agent.db"), reviewer=reviewer)
+
+
+def build_reviewer(s, provider: LLMProvider) -> ScamReviewer | None:
+    """The AI scam review (escalate-only). auto: on unless the shopping agent itself has no real model."""
+    mode = (s.firewall_ai or "auto").strip().lower()
+    if mode == "off" or (mode == "auto" and (isinstance(provider, UnconfiguredProvider) or (s.llm_provider or "").lower() == "fake")):
+        return None
+    try:
+        rp = get_provider(s.model_copy(update={"llm_model": s.firewall_ai_model or s.llm_model,
+                                               "llm_reasoning_effort": s.firewall_ai_reasoning_effort or s.llm_reasoning_effort}))
+    except ValueError as e:
+        log.warning("AI scam review off: %s", e)
+        return None
+    return ScamReviewer(rp)
 
 
 async def follow_control(svc: AgentService, control_url: str) -> None:

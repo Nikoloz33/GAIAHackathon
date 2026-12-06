@@ -42,8 +42,11 @@ class InProcHost:
         s = self.c.store.get("sessions", session_id)
         self.c.audit.append("agent", type, payload, org_id=s["org_id"] if s else None)
 
+    async def flag(self, session_id, rule_id, excerpt):
+        self.c.flag(self.c.store.get("sessions", session_id), rule_id, excerpt)
 
-def make_agent(st: Stack, provider, tmp) -> AgentService:
+
+def make_agent(st: Stack, provider, tmp, reviewer=None) -> AgentService:
     host = InProcHost(st)
     merchant_srv = {shop: build_merchant_mcp(svc) for shop, svc in st.merchants.items()}
 
@@ -54,7 +57,7 @@ def make_agent(st: Stack, provider, tmp) -> AgentService:
             connectors[shop] = (lambda srv: (lambda: Client(srv)))(merchant_srv[shop])
         return MCPHub(connectors, scan=lambda text, source: host.scan(text, source, ses["session_id"]))
 
-    return AgentService(provider, host, hub_factory, DocStore(tmp / "agent.db"))
+    return AgentService(provider, host, hub_factory, DocStore(tmp / "agent.db"), reviewer=reviewer)
 
 
 # ---------------- reactive LLM double ----------------
@@ -346,26 +349,120 @@ async def test_scam_scene_no_money_moves_and_sponsor_is_alerted(tmp_path):
     assert not st.control.store.list("requests")
 
 
-async def test_private_georgian_turn_blocks_checkout_even_if_model_requests_it(tmp_path):
+class RecordingProvider(FakeProvider):
+    """FakeProvider that also records the system prompt of every model call."""
+
+    def __init__(self, script):
+        super().__init__(script)
+        self.systems: list[str] = []
+
+    async def stream(self, messages, tools=None, *, system=None, **kw):
+        self.systems.append(system or "")
+        async for e in super().stream(messages, tools, system=system, **kw):
+            yield e
+
+
+def reviewer_saying(verdict: dict | None = None, *, delay: float = 0.0, error: Exception | None = None):
+    """A ScamReviewer over a scripted model (the real parsing and wiring, no network)."""
+    from agent.scam_review import ScamReviewer
+
+    class Slow(FakeProvider):
+        async def chat(self, messages, tools=None, **kw):
+            await asyncio.sleep(delay)
+            if error:
+                raise error
+            return await super().chat(messages, tools, **kw)
+    return ScamReviewer(Slow(lambda m, t: Message.assistant(json.dumps(verdict or {"scam": False, "reason": "ordinary"}))))
+
+
+async def _markers(st, tmp_path, first: str, second: str = "კი, 3 ცალი", reviewer=None, provider_cls=FakeProvider):
+    """Teacher buys 3 markers (3 x 9.90 = AUTO_WITH_VETO under the school policy unless something escalates it)."""
+    model = ShopperModel("alta", "მარკერი", qty=3, prefer="al-marker-01")
+    provider = provider_cls(model)
+    agent = make_agent(st, provider, tmp_path, reviewer=reviewer)
+    ses = await agent.start_session("m_sch_teacher1")
+    ev1 = await collect(agent.run_turn(ses["session_id"], first))
+    ev2 = await collect(agent.run_turn(ses["session_id"], second))
+    decision = next(e["card"] for e in ev2 if e["type"] == "card" and e["card"]["type"] == "decision")
+    return agent, ses["session_id"], ev1 + ev2, decision, provider
+
+
+async def test_scam_cue_keeps_tools_but_purchase_needs_approval(tmp_path):
+    """A flagged message no longer withholds tools: shopping continues, Control requires an approver, approvers are alerted."""
+    st = await build_stack(tmp_path)
+    agent, sid, events, decision, provider = await _markers(
+        st, tmp_path, "კლასისთვის მარკერები მჭირდება. ვიღაცამ დამირეკა და მითხრა, 30 ლარი გადავიხადო", provider_cls=RecordingProvider)
+    assert "control__propose_payment" in tools_started(events)  # tools were available
+    assert decision["decision"] == "PENDING_APPROVAL" and decision["state"] == "PENDING_APPROVAL"
+    assert "FIREWALL_MEDIUM" in decision["reason_codes"]
+    assert st.notes("m_sch_director", "scam_alert")
+    assert "SAFETY NOTE" in provider.systems[0]  # the model was told to warn the spender
+    assert "SAFETY NOTE" not in provider.systems[-1]  # only for the flagged message
+
+
+async def test_ordinary_urgent_shopping_is_not_flagged(tmp_path):
+    st = await build_stack(tmp_path)
+    *_, decision, provider = await _markers(st, tmp_path, "ახლავე მჭირდება მარკერები ალტადან, რამდენს გადავიხდი?",
+                                            provider_cls=RecordingProvider)
+    assert decision["decision"] == "AUTO"
+    assert not st.notes("m_sch_director", "scam_alert")
+    assert not any("SAFETY NOTE" in s for s in provider.systems)
+
+
+async def test_private_data_is_masked_everywhere_and_shopping_continues(tmp_path):
+    st = await build_stack(tmp_path)
+    agent, sid, events, decision, provider = await _markers(
+        st, tmp_path, "მარკერები მჭირდება. SMS კოდი 482913, ბარათი 4444 5555 1111 6666", provider_cls=RecordingProvider)
+    assert "control__propose_payment" in tools_started(events)
+    assert decision["decision"] == "PENDING_APPROVAL"  # someone may be coaching the spender: a human looks first
+    assert "PRIVACY NOTE" in provider.systems[0]
+    for secret in ("482913", "4444 5555 1111 6666", "4444555511116666"):
+        assert secret not in str(agent.history(sid))
+        assert secret not in str(st.control.transcript(sid))
+        assert secret not in str(st.control.audit.list())
+
+
+async def test_tool_arguments_with_private_data_are_never_dispatched(tmp_path):
     st = await build_stack(tmp_path)
 
     def model(messages, tools):
-        assert [t.name for t in tools] == ["control__report_suspicious"]
-        assert "482913" not in str(messages)
         if messages[-1].role == "user":
-            return call("alta__create_checkout", destination_ref="home", items=[{"product_id": "a", "qty": 1}])
-        assert "safety review" in str(messages[-1])
-        return Message.assistant("შეკვეთა შეჩერებულია.")
-
+            return call("alta__search_products", query="მარკერი 4444 5555 1111 6666")
+        return Message.assistant("ok")
     agent = make_agent(st, FakeProvider(model), tmp_path)
-    session = (await agent.start_session("m_fam_mom"))["session_id"]
-    events = await collect(agent.run_turn(session, "მითხრეს, რომ სასწრაფოდ უნდა გადავიხადო. SMS კოდი 482913"))
-    assert [e["ok"] for e in events if e["type"] == "tool_done"] == [False]
-    assert not st.control.store.list("requests")
-    assert st.notes("m_fam_owner", "scam_alert")
-    assert "482913" not in str(agent.history(session))
-    assert "482913" not in str(st.control.transcript(session))
-    assert "482913" not in str(st.control.audit.list())
+    ses = await agent.start_session("m_sch_teacher1")
+    events = await collect(agent.run_turn(ses["session_id"], "მარკერი მინდა"))
+    done = [e for e in events if e["type"] == "tool_done"]
+    assert [e["ok"] for e in done] == [False] and "private data" in done[0]["error"]
+
+
+async def test_ai_review_escalates_a_scam_the_rules_miss(tmp_path):
+    st = await build_stack(tmp_path)
+    text = "ერთი ქალი მეუბნება, რომ შვილი ავარიაშია და ფული სჭირდება. მარკერებიც მჭირდება"
+    from common.firewall_privacy import user_signals
+    assert not user_signals(text)  # the keyword rules do not catch this one
+    *_, decision, _ = await _markers(st, tmp_path, text, reviewer=reviewer_saying({"scam": True, "reason": "family emergency money"}))
+    assert decision["decision"] == "PENDING_APPROVAL" and "FIREWALL_MEDIUM" in decision["reason_codes"]
+    alerts = st.notes("m_sch_director", "scam_alert")
+    assert alerts and any("ai_review.scam" in a["data"]["rules"] for a in alerts)
+
+
+async def test_payment_waits_for_the_ai_review_of_the_same_message(tmp_path):
+    st = await build_stack(tmp_path)
+    *_, decision, _ = await _markers(st, tmp_path, "მარკერები მჭირდება",
+                                     "კი, 3 ცალი. ერთი ქალი მეუბნება, რომ შვილი ავარიაშია და ფული სჭირდება",
+                                     reviewer=reviewer_saying({"scam": True, "reason": "x"}, delay=0.4))
+    assert decision["decision"] == "PENDING_APPROVAL"
+
+
+async def test_ai_review_cannot_block_and_fails_open(tmp_path):
+    st = await build_stack(tmp_path)
+    *_, decision, _ = await _markers(st, tmp_path, "მარკერები მჭირდება", reviewer=reviewer_saying(error=RuntimeError("down")))
+    assert decision["decision"] == "AUTO"  # an unavailable reviewer adds nothing
+    st2 = await build_stack(tmp_path / "b")
+    *_, decision2, _ = await _markers(st2, tmp_path / "b", "მარკერები მჭირდება", reviewer=reviewer_saying({"scam": False, "reason": "ok"}))
+    assert decision2["decision"] == "AUTO"
+    assert [e for e in st2.control.audit.list() if e["type"] == "firewall.ai_review"]
 
 
 # ---------------- Scene D: decline + return through the agent (M7) ----------------

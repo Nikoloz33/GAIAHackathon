@@ -286,19 +286,22 @@ class OpenAIProvider(LLMProvider):
         return kw
 
     async def _request(self, messages, tools, system, max_tokens, temperature, *, stream: bool):
-        """One request. Adapts to what the model refuses (Chat Completions -> Responses API, no temperature)
-        and remembers it, so later turns don't pay for the same failed round trip."""
+        """One request -> (api used, response). Adapts to what the model refuses (Chat Completions -> Responses API,
+        no temperature) and remembers it, so later turns don't pay for the same failed round trip. The API is tracked
+        per request: concurrent first requests must each retry on the Responses API, not fail because another one
+        already switched the shared setting (and each response is parsed with the API that produced it)."""
+        api = self.api
         for _ in range(3):
-            build = self._responses_kwargs if self.api == "responses" else self._kwargs
+            build = self._responses_kwargs if api == "responses" else self._kwargs
             kw = build(messages, tools, system, max_tokens, temperature, stream)
             try:
-                if self.api == "responses":
-                    return await self.client.responses.create(**kw)
-                return await self.client.chat.completions.create(**kw)
+                if api == "responses":
+                    return api, await self.client.responses.create(**kw)
+                return api, await self.client.chat.completions.create(**kw)
             except openai.BadRequestError as e:
                 err = str(e)
-                if self.auto_api and self.api == "chat" and tools and _wants_responses_api(err):
-                    self.api = "responses"
+                if self.auto_api and api == "chat" and tools and _wants_responses_api(err):
+                    api = self.api = "responses"
                     continue
                 if "temperature" in err and "temperature" in kw:  # some models reject `temperature`
                     self._drop_temperature = True
@@ -310,8 +313,8 @@ class OpenAIProvider(LLMProvider):
 
     # ---------------- interface ----------------
     async def chat(self, messages, tools=None, *, system=None, max_tokens=None, temperature=None) -> ChatResponse:
-        resp = await self._request(messages, tools, system, max_tokens, temperature, stream=False)
-        if self.api == "responses":
+        api, resp = await self._request(messages, tools, system, max_tokens, temperature, stream=False)
+        if api == "responses":
             return from_responses(resp)
         choice = resp.choices[0]
         calls = [
@@ -325,8 +328,8 @@ class OpenAIProvider(LLMProvider):
         return ChatResponse(message=msg, stop_reason=reason, usage=usage)
 
     async def stream(self, messages, tools=None, *, system=None, max_tokens=None, temperature=None) -> AsyncIterator[StreamEvent]:
-        stream = await self._request(messages, tools, system, max_tokens, temperature, stream=True)
-        asm = ResponsesStreamAssembler() if self.api == "responses" else OpenAIStreamAssembler()
+        api, stream = await self._request(messages, tools, system, max_tokens, temperature, stream=True)
+        asm = ResponsesStreamAssembler() if api == "responses" else OpenAIStreamAssembler()
         try:
             async for chunk in stream:
                 for ev in asm.feed(chunk):

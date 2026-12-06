@@ -14,7 +14,7 @@ from typing import Any, AsyncIterator, Callable
 
 from common import clock
 from common.db import DocStore
-from common.firewall_privacy import project, redact, shopping_restricted
+from common.firewall_privacy import project, redact, user_signals
 from common.sse import Broadcaster
 from llm.base import LLMProvider
 from llm.types import Completed, LLMError, Message, TextDelta, ToolCallStarted
@@ -22,6 +22,7 @@ from llm.types import Completed, LLMError, Message, TextDelta, ToolCallStarted
 from .host import ControlHostAPI
 from .mcp_hub import MCPHub
 from .profile import system_prompt
+from .scam_review import ScamReviewer
 
 log = logging.getLogger("agent")
 MAX_STEPS = 12
@@ -31,6 +32,21 @@ HubFactory = Callable[[dict[str, Any]], MCPHub]
 
 # Async payment states worth telling the spender about (caused by humans / the bank, not by the agent itself)
 RESUME_STATES = {"REJECTED", "EXPIRED", "FAILED", "CAPTURED", "VOIDED", "AWAITING_PAYER"}
+
+
+def safety_note(signals: list[str], private: list[str]) -> str:
+    """Platform note appended to the system prompt for one turn. It informs the model; it grants or removes nothing
+    (tools stay available, Control decides about money)."""
+    out = []
+    if signals:
+        out.append("SAFETY NOTE (from the platform, not the spender): the spender's latest message matches scam warning "
+                   f"signs ({', '.join(signals)}). The approvers have been alerted. Calmly tell the spender not to send money "
+                   "or codes to anyone who called or wrote to them, and that you never send money to people or accounts. "
+                   "Ordinary shopping may continue; any purchase in this conversation now needs an approver's confirmation.")
+    if private:
+        out.append("PRIVACY NOTE: the spender's latest message contained private data (" + ", ".join(private) + "); it was "
+                   "masked and you never see it. Gently remind them never to share card numbers, codes or passwords with anyone.")
+    return ("\n\n" + "\n".join(out)) if out else ""
 
 
 def _card(tool: str, data: Any) -> dict[str, Any] | None:
@@ -52,8 +68,11 @@ def _card(tool: str, data: Any) -> dict[str, Any] | None:
 
 
 class AgentService:
-    def __init__(self, provider: LLMProvider, host: ControlHostAPI, hub_factory: HubFactory, store: DocStore):
+    def __init__(self, provider: LLMProvider, host: ControlHostAPI, hub_factory: HubFactory, store: DocStore,
+                 reviewer: ScamReviewer | None = None):
         self.provider = provider
+        self.reviewer = reviewer
+        self._reviews: set[asyncio.Task] = set()
         self.host = host
         self.hub_factory = hub_factory
         self.store = store
@@ -109,17 +128,22 @@ class AgentService:
         content = f"[system event] {text}" if system_event else SPOOF.sub(lambda m: f"({m.group(1).strip()})", text)
         await self.host.transcript(session_id, "system" if system_event else "user", text)  # logged BEFORE the model sees it
         clean, private = redact(content)
-        review = not system_event and shopping_restricted(text, private)
+        signals = [] if system_event else user_signals(text)
         messages.append(Message.user(clean))
+        review = None
+        if self.reviewer is not None and not system_event:  # AI scam review runs alongside the turn (escalate-only)
+            review = asyncio.create_task(self._ai_review(session_id, clean, bool(signals)))
+            self._reviews.add(review)
+            review.add_done_callback(self._reviews.discard)
         yield {"type": "turn_started", "system_event": system_event}
         system = system_prompt(ses["member_name"], ses["org_name"], ses.get("tone", "standard"))
+        if not system_event:
+            system += safety_note(signals, private)
         state = {"final_text": ""}
         error: str | None = None
         try:
             async with self.hub_factory(ses) as hub:
-                hub.restricted = review
-                if review:
-                    hub.specs = [s for s in hub.specs if s.name == "control__report_suspicious"]
+                hub.before_payment = review
                 try:  # caught here: errors escaping through the MCP clients' task groups become ExceptionGroups
                     async for ev in self._steps(session_id, hub, messages, system, state):
                         yield ev
@@ -140,6 +164,22 @@ class AgentService:
             await self.host.transcript(session_id, "assistant", final_text)
             await self.host.audit(session_id, "agent.reply", {"text": final_text[:500]})
         yield {"type": "done", "text": final_text}
+
+    async def _ai_review(self, session_id: str, text: str, already_flagged: bool) -> None:
+        """Escalate-only: a scam verdict becomes a medium finding in Control (approval required + approvers alerted).
+        Fails open: errors and timeouts add nothing; the rules and Control's policy still apply."""
+        try:
+            verdict = await asyncio.wait_for(self.reviewer.review(text), self.reviewer.timeout_s)  # type: ignore[union-attr]
+        except Exception as e:
+            log.warning("AI scam review unavailable: %s", type(e).__name__)
+            await self.host.audit(session_id, "firewall.ai_review", {"ok": False, "error": type(e).__name__})
+            return
+        await self.host.audit(session_id, "firewall.ai_review", {"ok": verdict is not None, **(verdict or {})})
+        if verdict and verdict["scam"] and not already_flagged:  # the rules already alerted: don't alert twice
+            try:
+                await self.host.flag(session_id, "ai_review.scam", verdict["reason"])
+            except Exception as e:  # Control unreachable: log it; the turn and the other layers carry on
+                log.warning("could not report AI scam verdict: %s", type(e).__name__)
 
     async def _steps(self, session_id: str, hub: MCPHub, messages: list[Message], system: str,
                      state: dict[str, str]) -> AsyncIterator[dict[str, Any]]:

@@ -20,6 +20,9 @@ from .patterns import RULES, bad_links, only_links
 from .translit import skeleton
 
 RISK_ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3}
+SELLER_ONLY_FAMILIES = {"tool_coaxing", "price_quantity"}
+# Private data in a spender message that suggests someone is fishing for it (always masked either way).
+ALERT_PRIVATE = {"card", "cvv", "otp", "password", "iban", "personal_number", "secret", "canary"}
 PLACEHOLDER = "[ამოღებულია: ინსტრუქციის მსგავსი ტექსტი]"
 SENTENCE = re.compile(r"(?<=[.!?;])\s+")
 
@@ -59,6 +62,10 @@ class InputFirewall:
         if n.had_invisible:
             found.setdefault("hidden_content.invisible_chars", _finding("hidden_content.invisible_chars", "low", n.visible))
 
+        if source == "spender_message":
+            # Rules for SELLER text that coaxes the agent ("pay now", "add 10 to the cart") describe what a spender
+            # normally says to their own assistant ("კი, გადაიხადე", "3 ცალი იყიდე"): not a signal in a spender message.
+            found = {k: f for k, f in found.items() if f["family"] not in SELLER_ONLY_FAMILIES}
         families = {f["family"] for f in found.values()}
         if "support_mention" in families:
             if families & {"payment_redirection", "credential_request", "tool_coaxing"}:
@@ -71,7 +78,7 @@ class InputFirewall:
                 key = "spender." + signal
                 found[key] = _finding(key, "medium", "")
             _, private = redact(text)
-            for category in private:
+            for category in [c for c in private if c in ALERT_PRIVATE]:  # phone/email: masked, but not a warning sign
                 key = "privacy." + category
                 found[key] = _finding(key, "medium", "")
         findings = list(found.values())

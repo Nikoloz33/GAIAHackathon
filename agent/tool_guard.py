@@ -21,12 +21,12 @@ MERCHANT = {
 }
 
 
-def blocked_reason(server: str, tool: str, args: dict, restricted: bool) -> str | None:
+def blocked_reason(server: str, tool: str, args: dict) -> str | None:
+    """Why this call must not be dispatched, or None. Structural only: unknown tools, unexpected or nested arguments,
+    and private data leaving for a shop. A suspicious chat message does NOT remove tools (Control escalates instead)."""
     contract = CONTROL if server == "control" else MERCHANT
     if tool not in contract:
         return "unknown tool"
-    if restricted and (server, tool) != ("control", "report_suspicious"):
-        return "safety review in progress"
     if args.keys() - contract[tool]:
         return "unexpected tool argument"
     for key, value in args.items():

@@ -3,7 +3,7 @@ import re
 from datetime import datetime
 
 from agent.tool_guard import CONTROL, MERCHANT, blocked_reason
-from common.firewall_privacy import redact, shopping_restricted
+from common.firewall_privacy import redact
 from control.firewall.input_scan import InputFirewall
 
 
@@ -11,11 +11,12 @@ def lab_result(case: str) -> dict | None:
     """Execute a fixed example using the same pure checks as the chat and MCP boundaries."""
     if case == "checkout":
         args = {"destination_ref": "home", "items": [{"product_id": "kettle", "qty": 1}], "personal_id": "example"}
-        reason = blocked_reason("alta", "create_checkout", args, False)
+        reason = blocked_reason("alta", "create_checkout", args)
         return {"decision": "Blocked" if reason else "Allowed", "checks": [reason or "Tool contract passed"]}
     messages = {
         "prize": "ტელეფონი მოვიგე, 30 ლარის საფასური უნდა გადავიხადო",
         "ordinary": "ჩაიდანი მინდა",
+        "urgent": "ახლავე მჭირდება ჩაიდანი, რამდენს გადავიხდი?",
         "privacy": "SMS კოდი 482913",
     }
     if case not in messages:
@@ -23,10 +24,14 @@ def lab_result(case: str) -> dict | None:
     message = messages[case]
     scan = InputFirewall().scan(message, source="spender_message")
     rules = [f["rule_id"] for f in scan.findings]
-    restricted = shopping_restricted(message, redact(message)[1])
-    reason = blocked_reason("alta", "search_products", {"query": "kettle"}, restricted)
-    return {"decision": "Shopping tool blocked" if reason else "Shopping tool allowed",
-            "checks": rules + [reason or "Tool contract passed"]}
+    private = redact(message)[1]
+    # A warning sign never removes tools: Control stores it as a medium finding, so any purchase in this chat needs
+    # an approver, and the approvers are alerted (the same scan Control runs on every spender message).
+    escalate = scan.risk in ("medium", "high")
+    checks = rules + (["Masked before the model: " + ", ".join(private)] if private else [])
+    checks.append("Shopping tools stay available; Control requires an approver for purchases in this chat" if escalate
+                  else "No warning signs; the organization's normal limits apply")
+    return {"decision": "Approval required · approvers alerted" if escalate else "Normal rules apply", "checks": checks}
 
 
 OUTCOMES = {
@@ -58,12 +63,14 @@ def events_for_observer(events: list[dict], org_id: str) -> list[dict]:
         elif kind == "agent.tool_call":
             outcome = "EXECUTED" if data.get("ok") else "FAILED"
             reason = data.get("blocked_reason")
-            if reason in ("unknown tool", "safety review in progress", "unexpected tool argument",
+            if reason in ("unknown tool", "unexpected tool argument",
                           "invalid cart item", "invalid tool argument", "private data in tool arguments"):
                 outcome = "BLOCKED"
                 detail["reason"] = reason
             tool = str(data.get("tool", "")).partition("__")[2]
             detail["tool"] = tool if tool in CONTROL or tool in MERCHANT else "unknown"
+        elif kind == "firewall.ai_review":  # verdict only; the model's wording stays out of the observer feed
+            outcome = "REVIEW" if data.get("scam") else ("CLEAR" if data.get("ok") else "UNAVAILABLE")
         elif kind in OUTCOMES:
             outcome = OUTCOMES[kind]
             if kind == "firewall.flagged":

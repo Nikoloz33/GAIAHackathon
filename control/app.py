@@ -122,6 +122,17 @@ def create_app(svc: ControlService | None = None, tick_every: float = 1.0) -> Fa
         b = await req.json()
         return svc.scan(b.get("text", ""), b.get("source", "unknown"), b.get("session_id"))
 
+    @app.post("/v1/firewall/flag")
+    async def firewall_flag(req: Request):
+        """The agent's AI scam review reports a verdict. Escalate-only: Control stores it as a MEDIUM finding (purchases
+        in this conversation then need an approver) and alerts the approvers. It can never approve or deny anything."""
+        await require_service(req, s.service_shared_secret, ("agent",))
+        b = await req.json()
+        sess = svc.store.get("sessions", b.get("session_id") or "")
+        if not sess:
+            raise HTTPException(404, "unknown session")
+        return svc.flag(sess, str(b.get("rule_id") or "ai_review.scam"), str(b.get("excerpt") or ""))
+
     @app.post("/v1/agent/audit")
     async def agent_audit(req: Request):
         """Agent steps (tool calls, replies) recorded into the same hash chain."""

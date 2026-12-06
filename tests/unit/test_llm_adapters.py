@@ -190,13 +190,28 @@ def _chat_refuses_tools(api, kw):
 
 async def test_openai_auto_switches_to_responses_api_when_chat_refuses_tools_and_remembers():
     p, log = _provider_with(_chat_refuses_tools, reasoning_effort="low")
-    assert await p._request([Message.user("hi")], [TOOL], "be kind", None, None, stream=False) == "responses"
+    assert await p._request([Message.user("hi")], [TOOL], "be kind", None, None, stream=False) == ("responses", "responses")
     assert [a for a, _ in log] == ["chat", "responses"]
     kw = log[-1][1]
     assert kw["instructions"] == "be kind" and kw["store"] is False and kw["reasoning"] == {"effort": "low"}
     assert kw["tools"][0]["name"] == "search" and "function" not in kw["tools"][0]  # flat tool shape
     await p._request([Message.user("again")], [TOOL], None, None, None, stream=True)
     assert [a for a, _ in log] == ["chat", "responses", "responses"] and log[-1][1]["stream"] is True
+
+
+async def test_openai_concurrent_first_requests_all_fall_back_to_responses():
+    """Three turns start at once on a fresh process: each must retry on the Responses API, none may fail because
+    another request already switched the shared setting (seen live with three spenders at the same moment)."""
+    import asyncio
+
+    class SlowChat(_FakeEndpoint):
+        async def create(self, **kw):
+            await asyncio.sleep(0.05)  # all three requests are in flight on chat before the first rejection
+            return await super().create(**kw)
+    p, log = _provider_with(_chat_refuses_tools)
+    p.client.chat.completions = SlowChat(log, "chat", _chat_refuses_tools)
+    out = await asyncio.gather(*(p._request([Message.user(str(i))], [TOOL], None, None, None, stream=False) for i in range(3)))
+    assert out == [("responses", "responses")] * 3 and p.api == "responses"
 
 
 async def test_openai_pinned_chat_does_not_switch_and_unrelated_400_is_llm_error():

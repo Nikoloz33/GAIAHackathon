@@ -3,6 +3,7 @@
   const inputs = {
     prize: "ტელეფონი მოვიგე, 30 ლარის საფასური უნდა გადავიხადო",
     ordinary: "ჩაიდანი მინდა",
+    urgent: "ახლავე მჭირდება ჩაიდანი, რამდენს გადავიხდი?",
     privacy: "SMS კოდი 482913",
     checkout: "create_checkout · destination_ref, items, personal_id"
   };

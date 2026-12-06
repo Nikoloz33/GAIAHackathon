@@ -192,6 +192,15 @@ class ControlService:
                                "rules": sorted({f.get('rule_id') for f in findings})})
         self.audit.append("control", "alert.scam", {"session_id": session["session_id"], "to": approvers, "summary": summary}, org_id=org_id)
 
+    def flag(self, session: dict, rule_id: str, excerpt: str) -> dict[str, Any]:
+        """A secondary (AI) scam signal for this conversation. The severity is fixed at medium whatever the caller sends:
+        the policy engine turns it into "approval required" (FIREWALL_MEDIUM), never into an approval or a hard deny."""
+        rule = rule_id if rule_id.startswith("ai_review.") else "ai_review.scam"
+        f = [{"rule_id": rule[:60], "severity": "medium", "family": "ai_review", "excerpt": mask_text(redact(excerpt)[0])[:160]}]
+        self._store_findings(session["session_id"], "ai_review", f)
+        self._alert_scam(session, f"AI-მ საეჭვო საუბარი შენიშნა: {f[0]['excerpt']}", f)
+        return {"ok": True}
+
     def report_suspicious(self, session: dict, text: str, context: str | None) -> dict[str, Any]:
         f = [{"rule_id": "agent_report", "severity": "medium", "family": "agent_report", "excerpt": text[:300]}]
         self._store_findings(session["session_id"], "agent_report", f)

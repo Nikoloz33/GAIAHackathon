@@ -17,6 +17,7 @@ class ControlHostAPI(Protocol):
     async def transcript(self, session_id: str, role: str, text: str) -> None: ...
     async def scan(self, text: str, source: str, session_id: str) -> dict[str, Any]: ...
     async def audit(self, session_id: str, type: str, payload: dict[str, Any]) -> None: ...
+    async def flag(self, session_id: str, rule_id: str, excerpt: str) -> None: ...
 
 
 class HttpControlHost:
@@ -45,6 +46,9 @@ class HttpControlHost:
 
     async def scan(self, text: str, source: str, session_id: str) -> dict[str, Any]:
         return await self._post("/v1/firewall/scan", {"text": text, "source": source, "session_id": session_id})
+
+    async def flag(self, session_id: str, rule_id: str, excerpt: str) -> None:
+        await self._post("/v1/firewall/flag", {"session_id": session_id, "rule_id": rule_id, "excerpt": excerpt})
 
     async def audit(self, session_id: str, type: str, payload: dict[str, Any]) -> None:
         try:

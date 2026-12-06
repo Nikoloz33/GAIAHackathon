@@ -78,6 +78,11 @@ class Settings(BaseSettings):
     # Mic input (speech-to-text). auto = Gemini when GEMINI_API_KEY is set, else OpenAI (gpt-4o-transcribe).
     stt_provider: str = "auto"  # auto | gemini | openai
     gemini_stt_model: str = "gemini-3.8-flash"
+    # AI scam review of spender messages: a secondary, escalate-only signal (agent/scam_review.py).
+    # auto = on with a real LLM provider, off with the fake one. Empty model/effort = same as the shopping agent.
+    firewall_ai: str = "auto"  # auto | on | off
+    firewall_ai_model: str | None = None
+    firewall_ai_reasoning_effort: str | None = None
     timezone: str = "Asia/Tbilisi"
 
     @property
