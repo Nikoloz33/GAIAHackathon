@@ -75,7 +75,7 @@ $('gb').innerHTML=[...Array(6)].map((_,i)=>`<ellipse cx="200" cy="200" rx="140" 
 function scrollEnd(){const s=$('scroll');requestAnimationFrame(()=>s.scrollTop=s.scrollHeight)}
 function me(text){$('msgs').insertAdjacentHTML('beforeend',`<div class="b me">${esc(text)}</div><div class="time r">${now()}</div>`);scrollEnd()}
 function ai(html){$('msgs').insertAdjacentHTML('beforeend',`<div class="row-ai"><div class="orb" aria-hidden="true"></div><div class="body">${html}</div></div><div class="time l">${now()}</div>`);scrollEnd()}
-function aiText(t,pill){ai(`<div class="b ai">${esc(t)}${pill?`<br><span class="pill ${pill[0]}" style="margin-top:10px"><span class="dot"></span>${esc(pill[1])}</span>`:''}</div>`);speak(t)}
+function aiText(t,pill){ai(`<div class="b ai">${esc(t)}${pill?`<br><span class="pill ${pill[0]}" style="margin-top:10px"><span class="dot"></span>${esc(pill[1])}</span>`:''}</div>`)}
 function typing(){const d=document.createElement('div');d.className='row-ai';d.innerHTML='<div class="orb"></div><div class="b ai typing"><i></i><i></i><i></i></div>';$('msgs').appendChild(d);scrollEnd();return d}
 function prodCard(q){const l=q.lines[0];return `<div class="prodcard"><img src="${esc(l.image_url||IMG[l.sku]||'/static/icon.svg')}" alt=""><div class="t"><b>${esc(l.title_ka)}${l.quantity>1?' × '+l.quantity:''}</b><small>მიტანა ${esc(day(q.delivery_date))}</small></div><div class="p">${fmt(q.total/100)} ₾</div></div>`}
 function greet(){aiText('გამარჯობა! რა გჭირდებათ? შეგიძლიათ დაწეროთ ან მიკროფონით თქვათ.')}
@@ -151,8 +151,7 @@ const SHORT={AWAITING_PAYER_APPROVAL:['live','ელოდება დადა
 function announce(v){const st=v.status;
   if(st==='AWAITING_SHOPPER_ACCEPTANCE'){const d=v.quote.total-v.primary_quote.total;
     ai(`<div class="b ai">შემოგთავაზეს სხვა ვარიანტი${d<0?', '+fmt(-d/100)+' ლარით იაფი':''}. ეთანხმებით?</div>${prodCard(v.quote)}
-      <div class="acts"><button class="btn primary" data-act="accept" data-id="${v.proposal_id}" data-hash="${v.authority_hash}">ვეთანხმები</button><button class="btn" data-act="keep" data-id="${v.proposal_id}">ჩემი არჩევანი</button></div>`);
-    speak('შემოგთავაზეს სხვა ვარიანტი. ეთანხმებით?');return}
+      <div class="acts"><button class="btn primary" data-act="accept" data-id="${v.proposal_id}" data-hash="${v.authority_hash}">ვეთანხმები</button><button class="btn" data-act="keep" data-id="${v.proposal_id}">ჩემი არჩევანი</button></div>`);return}
   if(st==='AWAITING_SHOPPER_CONFIRMATION'){ai(`<div class="b ai">ეს შევუკვეთო?</div>${prodCard(v.quote)}
       <div class="acts"><button class="btn primary" data-act="confirm" data-id="${v.proposal_id}" data-hash="${v.authority_hash}">დიახ</button><button class="btn" data-act="no" data-id="${v.proposal_id}">არა</button></div>`);return}
   const f=SAY[st];if(f){const[t,p]=f(v);aiText(t,p)}}
@@ -181,11 +180,7 @@ $('q').addEventListener('input',renderOrders);
 function closeSide(){$('side').classList.remove('open');$('scrim').classList.remove('open')}
 $('menuBtn').addEventListener('click',()=>{$('side').classList.add('open');$('scrim').classList.add('open')});$('scrim').addEventListener('click',closeSide);
 
-// ---------------------------------------------------------------- speech out (OpenAI TTS)
-let audio=null;
-async function speak(text){if(!INFO.voice||!text)return;try{const r=await fetch('/shop/api/tts',{method:'POST',headers:{'X-CSRF':INFO.csrf,'Content-Type':'application/json'},body:JSON.stringify({text:text.slice(0,600)})});
-  if(r.status!==200)return;const b=await r.blob();if(audio)audio.pause();audio=new Audio(URL.createObjectURL(b));audio.play().catch(()=>{})}catch(_){}}
-
+// Replies are text only: no text-to-speech.
 // ---------------------------------------------------------------- voice in: OpenAI transcription (recorded clip, stops on silence); Chrome ka-GE as fallback
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 let rec=null, listening=false, finalText='', mic=null;
@@ -193,7 +188,7 @@ function vState(on,label){listening=on;$('voiceBody').classList.toggle('paused',
   $('vMic').setAttribute('aria-pressed',String(on));$('vMic').setAttribute('aria-label',on?'პაუზა':'მოსმენა')}
 function showSaid(t){const w=t.split(/\s+/);let k=-1,L=0;w.forEach((x,i)=>{if(x.length>L){L=x.length;k=i}});
   $('said').innerHTML=w.map((x,i)=>i===k?`<em>${esc(x)}</em>`:esc(x)).join(' ')}
-function openVoice(){if(audio)audio.pause();$('chatView').hidden=true;$('voiceView').hidden=false;$('said').textContent='';$('vHint').textContent='თქვით, რა გჭირდებათ';startListen()}
+function openVoice(){$('chatView').hidden=true;$('voiceView').hidden=false;$('said').textContent='';$('vHint').textContent='თქვით, რა გჭირდებათ';startListen()}
 function closeVoice(){stopListen(true);$('voiceView').hidden=true;$('chatView').hidden=false;$('text').focus()}
 function startListen(){finalText='';
   if(INFO.voice&&window.MediaRecorder){recStart();return}

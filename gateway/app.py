@@ -317,14 +317,6 @@ def create_app(backend: Backend | None = None, store: DocStore | None = None) ->
                                headers={"content-type": request.headers.get("content-type", "audio/webm")})
         return JSONResponse(r.json() if r.status_code == 200 else {"ok": False, "error": "voice_unavailable"})
 
-    @app.post("/shop/api/tts")
-    async def shop_tts(request: Request):
-        who(request, "user", write=True)
-        r = await be.http.post(f"{s.agent_url}/v1/voice/speak", json={"text": str((await request.json()).get("text") or "")[:600]})
-        if r.status_code != 200:
-            return Response(status_code=204)
-        return Response(r.content, media_type="audio/mpeg", headers={"cache-control": "no-store"})
-
     @app.get("/w/shopper/state")
     async def shopper_state(request: Request):
         ses = who(request, "user")
