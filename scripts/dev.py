@@ -16,6 +16,9 @@ import time
 from pathlib import Path
 
 import httpx
+from urllib.parse import urlparse
+
+from common.config import get_settings
 
 ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "logs"
@@ -28,7 +31,7 @@ SERVICES = [  # order matters: dependencies first
     ("merchants", "merchants.app:app", 8003),
     ("control", "control.app:app", 8002),
     ("agent", "agent.app:app", 8004),
-    ("gateway", "gateway.app:app", 8000),  # browser origin: /app, /admin, /lab, /console
+    ("gateway", "gateway.app:app", urlparse(get_settings().gateway_url).port or 8000),  # browser origin: /app, /admin, /lab, /console
 ]
 
 

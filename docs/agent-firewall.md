@@ -1,6 +1,6 @@
-# Agent firewall in Mandati
+# Agent firewall in VeriPay
 
-Open **Firewall** on the gateway home page, or visit `/security`. Use a separate browser profile for the observer and select an owner or approver account from the organization you want to watch. The observer gets its own read-only cookie. Sign-in uses Mandati's existing demo identity mechanism.
+Open **Firewall** on the gateway home page, or visit `/security`. Use a separate browser profile for the observer and select an owner or approver account from the organization you want to watch. The observer gets its own read-only cookie. Sign-in uses VeriPay's existing demo identity mechanism.
 
 ## Integration plan and implementation
 
