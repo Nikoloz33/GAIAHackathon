@@ -12,9 +12,9 @@ security, an agent-ready Georgian merchant, a Georgian shopping agent, and refun
 
 ## Demo video
 
-[![VeriPay demo: click for the full 4-minute video](docs/media/veripay-demo-preview.gif)](docs/media/VeriPay_Demo.mp4)
+[![VeriPay demo: click for the full 2-minute video](docs/media/demo-preview.gif)](docs/media/Demo.mp4)
 
-**[▶ Watch the full demo (4 min, MP4)](docs/media/VeriPay_Demo.mp4)**: User app, Admin app and Firewall dashboard,
+**[▶ Watch the demo (2 min, MP4)](docs/media/Demo.mp4)**: User app, Admin app and Firewall dashboard,
 end to end:
 
 1. **Family.** Lamara (71) types „ჩაიდანი გამიფუჭდა“. The agent checks her allowance, compares shops and
