@@ -27,10 +27,11 @@ orgs:
       - destination_id: dest_fam_home
         label: "დედის სახლი (საბურთალო)"
         address: "თბილისი, საბურთალო, ფიქტიური ქ. 12, ბ. 34"
-    # Mock tPay with the sponsor's card saved at every shop: purchases within the automatic limit are paid with no
-    # human step, approved ones are charged right after approval. (For the real Flitt sandbox instead, set
-    # `payment_rail: flitt_sandbox`: then the approver pays on Flitt's test page until "add test card" in Admin.)
-    saved_cards:           # sponsor's card on file per merchant (tPay recId)
+    # Real Flitt sandbox payments for the family: no card on file at first, so the approver pays on Flitt's test
+    # page (card 4444 5555 1111 6666); after "add test card" in Admin, small purchases charge the saved card.
+    # (Remove the next line for mock tPay with the saved cards below: no payment page in the demo.)
+    payment_rail: flitt_sandbox
+    saved_cards:           # sponsor's card on file per merchant (tPay recId; used when the rail is tbc_mock)
       zoommer: rec_ok_fam_zoommer
       extra: rec_ok_fam_extra
       gpc: rec_ok_fam_gpc
